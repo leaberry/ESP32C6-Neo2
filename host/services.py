@@ -1,0 +1,71 @@
+"""Local services for one enrolled NEO."""
+import hashlib
+from pathlib import Path
+import secrets
+
+from .inbox import Inbox
+from .mathfacts import Practice
+
+
+def choices(title, items):
+    start = br"{act\i 42{app\i 42}{t\ " + title + br"}{r\i 42{q \t ls"
+    entries = [br"{it\i " + str(i).encode() + br"{nm\ " + name + b"}}"
+               for i, name in items]
+    return start + b"".join(entries) + b"}}}"
+
+
+def prepare_download(path):
+    text = path.read_text(encoding="ascii").replace("\n", "\r")
+    if not 1 <= len(text) <= 1200 or any(c != "\r" and not c.isprintable() for c in text):
+        raise ValueError("Offer 1 to 1200 printable ASCII characters and line breaks")
+    for char in "\\{}":
+        text = text.replace(char, "\\" + char)
+    return br"{nf{bd\ " + text.encode() + b"}}"
+
+
+class Services:
+    def __init__(self, peer, folder=Path("local"), download=None):
+        self.source = hashlib.sha256(peer.lower().encode()).hexdigest()
+        self.folder = folder
+        self.download = download
+        self.reset()
+
+    def reset(self):
+        self.session = secrets.token_hex(12)
+        self.app = None
+        self.practice = Practice()
+
+    def handle(self, service, transfer, msg, log):
+        if service == 65 and msg.route == "/rpss":
+            return self.practice.handle(msg, log)
+        if service == 1 and msg.route == "/asdev" and msg.body.startswith(b"{di"):
+            self.reset()
+            return msg.response()
+        if service == 1 and msg.route == "/setua" and msg.body.startswith(b"{ua"):
+            self.app = "files" if b"Wireless File Transfer" in msg.body else "other"
+            log(app=self.app)
+            return msg.response()
+        if service == 70 and self.app == "files" and msg.route == "/receivefile":
+            if not self.download:
+                return msg.response(code=404)
+            if not msg.body and "hs" not in msg.headers:
+                return msg.response(choices(b"Open From", [(1, b"Home")]), 300)
+            if msg.headers.get("hs") == "1" and not msg.body:
+                return msg.response(self.download)
+            return msg.response(code=400)
+        if service == 70 and self.app == "files" and msg.route == "/sendfile":
+            if not msg.body:
+                if "hs" not in msg.headers:
+                    return msg.response(choices(b"Send To", [(1, b"Inbox")]), 300)
+                return msg.response(br"{nf\i 1{nm\ File}}", 307)
+            response = msg.response()
+            db = Inbox(self.folder / "inbox.sqlite")
+            try:
+                key = f"{self.session}-{transfer}-{msg.headers['ri']}"
+                doc = db.put(self.source, key, msg.body)
+                log(document=doc)
+            finally:
+                db.db.close()
+            return response
+        log(unsupported=msg.route)
+        return msg.response(code=501)

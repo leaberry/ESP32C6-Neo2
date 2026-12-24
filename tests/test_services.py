@@ -1,0 +1,70 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from host.inbox import Inbox
+from host.saturn import Message
+from host.services import Services, prepare_download
+
+
+class ServiceTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.server = Services("0102030405060708", self.root)
+        self.events = []
+
+    def call(self, service, route, body=b"", transfer=1, **headers):
+        msg = Message(route, {"ri": str(transfer), **headers}, body)
+        data = self.server.handle(service, transfer, msg, lambda **item: self.events.append(item))
+        return Message.parse(data)
+
+    def files(self):
+        self.assertEqual(self.call(1, "/asdev", b"{di}").route, "200")
+        self.assertEqual(self.call(1, "/setua", b"{ua\\ Wireless File Transfer}").route, "200")
+
+    def test_upload(self):
+        self.files()
+        dest = self.call(70, "/sendfile")
+        self.assertEqual(dest.route, "300")
+        self.assertIn(b"Inbox", dest.body)
+        offer = self.call(70, "/sendfile", hs="1")
+        self.assertEqual(offer.route, "307")
+        self.assertFalse((self.root / "inbox.sqlite").exists())
+        data = offer.body[:-1] + br"{bd\ NEO TEST 1}}"
+        for transfer in (3, 3, 4):
+            self.assertEqual(self.call(70, "/sendfile", data, transfer).route, "200")
+        db = Inbox(self.root / "inbox.sqlite")
+        self.addCleanup(db.db.close)
+        self.assertEqual([d["bytes"] for d in db.list()], [10, 10])
+
+    def test_download_requires_explicit_offer(self):
+        self.files()
+        self.assertEqual(self.call(70, "/receivefile").route, "404")
+        path = self.root / "test.txt"
+        path.write_bytes(b"abc\r\n{test}")
+        self.server.download = prepare_download(path)
+        self.assertEqual(self.call(70, "/receivefile").route, "300")
+        body = self.call(70, "/receivefile", hs="1").body
+        self.assertEqual(body, b"{nf{bd\\ abc\r\\{test\\}}}")
+        path.write_bytes(b"x" * 1201)
+        with self.assertRaises(ValueError):
+            prepare_download(path)
+
+    def login(self, pin="1234", user="test1"):
+        body = f'<SRQ aid="RP"><OLM op="lg"><PRM u="{user}" p1="{pin}"/></OLM></SRQ>'
+        return self.call(65, "/rpss", body.encode()).body
+
+    def math(self, op, attrs):
+        body = f'<SRQ aid="MF"><MRT op="{op}"><PRM {attrs}/></MRT></SRQ>'
+        return self.call(65, "/rpss", body.encode())
+
+    def test_identity(self):
+        self.assertIn(b'ut="1"', self.login())
+        self.assertEqual(self.math("scl", 'uid="2"').route, "401")
+        self.assertIn(b'ca="1"', self.math("scl", 'uid="1"').body)
+        self.assertIn(b'dsl', self.login("private"))
+        self.assertNotIn("private", repr(self.events))
+        self.assertEqual(self.math("scl", 'uid="1"').route, "401")
+        self.assertEqual(self.call(65, "/rpss", b'<!DOCTYPE foo>').route, "400")

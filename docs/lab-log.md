@@ -1,0 +1,41 @@
+# Bench log
+
+All times are UTC on December 24, 2026. The test setup uses the former ECU
+ESP32-C6 revision 0.2, 8 MB flash, native USB Serial/JTAG on COM3 and ESP-IDF
+5.5.5. The NEO 2 runs system 3.10, small ROM 1.3 and wireless 1.3. Its owner
+reported wireless security off. We left that setting alone. The C6 received
+a full erase before the first flash. Later builds used normal partition writes.
+There was no NEO USB connection, firmware change or applet installation.
+
+| Build | Application binary SHA-256 |
+| --- | --- |
+| A | `33eb8ee85b92a2abd89aca8e3838ff644e336b48cf0a10855cc8003f887b9fc5` |
+| B | `b4801a3076492934dd9028f20f86955ccff0a7d4b32dc3b714d9b839bf2a5b3d` |
+| C | `d7b7f5e43ee4f2bbf2eeeea7ac039e5e812cb9a00b77827dd38b2ee8785c33cd` |
+| D | `3271a8625cd31adac4d8aafafcad015b4b5d35a5588d5e030ca3d9b71fa7f1d1` |
+| E | `a76296e721d164dd47c3db74f6230e656c4dce7ca358e16ab734d05b4b1a890d` |
+
+Search means applets, Control Panel, Search for Networks, Enter. Select means
+highlight NeoLab and press Enter. Active runs used channel 20, PAN 0x6e32.
+Private run folders under `local/` contain the per-event times and ELF hashes.
+
+| Run and time | Build | Action and result |
+| --- | --- | --- |
+| scan1 22:07:08 | A | Three searches on channel 15. No new callbacks. |
+| scan2 22:08:42 | A | Search with 31 ms dwell across 11 to 25. Captured broadcast requests on 12, 16 and 20. No source addresses. |
+| offer1 22:11:29 | B | Three searches, two requests per search separated by about 3.58 s. The short beacon gave no listing. |
+| offer2 22:13:26 | C | Three searches. The -49 dBm filter admitted no requests. |
+| offer3 22:15:34 | C | Search and select with -78 dBm threshold. NeoLab appeared. The device attempted association 84 times without an ACK and returned to search. Saved the sole requesting EUI locally. |
+| join1 22:17:35 | D | Select. Hardware ACK, poll, successful association response, then two data frames and repeated short-address polls. Four device requests reassembled offline. No application response yet. The user reported a shutdown during this test. |
+| join2 22:20:45 | E | Search and select. The stock NEO confirmed connection after the /asdev reply. AlphaWord Cmd+Send reached /setua twice and waited at Communicating. |
+| file1 22:24:28 | E | Cmd+Send, confirm NeoLab. The applet accepted /setua, then sent an empty /sendfile on service 70. |
+| file2 22:26:09 | E | Cmd+Send. Status 300 with one item produced Connecting to Inbox and another empty /sendfile with hs. |
+| file3 22:27:15 | E | Cmd+Send. Answering the second empty request with 200 ended the interaction without transferring data. This was a failed experiment. |
+| file4 22:28:29 | E | Cmd+Send three times. The second empty request now gets 307. The NEO sent SDML bodies of 36, 34 and 34 bytes at 22:28:32, 22:29:16 and 22:29:25. SQLite contains exactly three rows. The NEO reported Finished copying to Inbox. |
+
+The first document contained "NEO TEST 1" plus two carriage returns. The owner
+removed those returns for the next two sends. Both saved documents contain the
+exact ten ASCII bytes and share SHA-256
+`062cc628c7ae82030948e8fc5e083907106aac1ac24bd80560d45d3f8104a806`.
+We reopened the database and checked the UTF-8 export. The filename File is a
+receiver-supplied label. No original slot name was observed.

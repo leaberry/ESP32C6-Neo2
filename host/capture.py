@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import mac, pcap, saturn
+from .services import Services
 from .wire import CONFIGURE, STATUS, RX, OFFER, TX, PEER, REPLY, Decoder, Record
 
 
@@ -13,10 +14,10 @@ def utc(us):
     return datetime.fromtimestamp(us / 1e6, timezone.utc).isoformat(timespec="microseconds")
 
 
-def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=None, peer=None):
+def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=None, peer=None, download=None):
     decoder = Decoder()
     assembler = saturn.Assembler()
-    registered = False
+    services = Services(peer, download=download) if peer else None
     mid = secrets.randbelow(0xffffffff) + 1
     passive = Record(CONFIGURE, mid, channel, rssi, 0, 0, struct.pack("<H", dwell))
     request = Record(OFFER, mid, channel, rssi, 0, int.from_bytes(name.encode(), "little"),
@@ -89,7 +90,8 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                         continue
                     if fields.get("command") == "association_request":
                         assembler = saturn.Assembler()
-                        registered = False
+                        if services:
+                            services.reset()
                     if fields["frame"] == "data" and rec.kind == RX:
                         fragment = bytes.fromhex(fields["body"])
                         log(**meta, size=len(fragment), prefix=fragment[:8].hex())
@@ -97,25 +99,35 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                             complete = assembler.add(fields["src"], fragment, rec.us)
                             if complete is None:
                                 continue
-                            msg = saturn.Message.parse(complete)
+                            try:
+                                msg = saturn.Message.parse(complete)
+                            except ValueError:
+                                log(**meta, unparsed=len(complete))
+                                continue
                             service, transfer = fragment[1], fragment[4]
                             log(**meta, route=msg.route, size=len(msg.body), service=service,
                                 transfer=transfer, headers=sorted(msg.headers))
-                            if peer and service == 1 and msg.route == "/asdev" and msg.body.startswith(b"{di"):
-                                registered = True
-                                reply = msg.response()
+                            if not services:
+                                continue
+                            reply = services.handle(service, transfer, msg,
+                                                    lambda **row: log(**meta, **row))
+                            if reply:
+                                if len(reply) > 32 * saturn.BLOCK:
+                                    raise ValueError("downlink capacity exceeded")
                                 for part in saturn.fragments(reply, service, transfer):
                                     port.write(Record(REPLY, mid, channel, 0, 0, 0, part).encode())
-                            else:
-                                log(**meta, unsupported=msg.route, registered=registered)
                         except ValueError as error:
                             log(**meta, rejected=type(error).__name__)
+                        continue
+                    if fields["frame"] == "data":
+                        log(**meta, size=len(rec.payload), prefix=fields["body"][:16])
                         continue
                     if rec.kind == RX or rec.lqi == 1:
                         pcap.append(frames, ts, rec.payload)
                     log(**meta, rssi=rec.rssi, lqi=rec.lqi, raw=rec.payload.hex(), **fields)
                     kept += 1
-                    print(meta["at"], rec.channel, rec.rssi, fields.get("command", fields["frame"]), flush=True)
+                    if fields.get("command") != "poll":
+                        print(meta["at"], rec.channel, rec.rssi, fields.get("command", fields["frame"]), flush=True)
         if name:
             port.write(passive.encode())
         log(end=utc(time.time_ns() // 1000), saved=kept, serial_errors=decoder.errors)

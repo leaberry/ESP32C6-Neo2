@@ -10,21 +10,35 @@ def main():
     cli = argparse.ArgumentParser(prog="neo-receiver")
     commands = cli.add_subparsers(dest="cmd", required=True)
     commands.add_parser("devices")
+    inbox = commands.add_parser("inbox").add_subparsers(dest="op", required=True)
+    inbox.add_parser("list")
+    inbox.add_parser("export").add_argument("id", type=int)
     commands.add_parser("replay").add_argument("path", type=Path)
     sniff = argparse.ArgumentParser(add_help=False)
-    sniff.add_argument("--channel", type=int, choices=range(11, 26), default=15)
+    sniff.add_argument("--channel", type=int, choices=range(11, 26), default=20)
     sniff.add_argument("--port")
     sniff.add_argument("--dwell", type=int, default=0, help="ms/channel, zero holds one channel")
-    sniff.add_argument("--rssi", type=int, default=-60)
-    sniff.add_argument("--seconds", type=int, default=90)
+    sniff.add_argument("--rssi", type=int, default=-78)
+    sniff.add_argument("--seconds", type=int, default=3600)
     sniff.add_argument("--out", type=Path)
     sniff.add_argument("--action", default="baseline")
     commands.add_parser("sniff", parents=[sniff])
     offer = commands.add_parser("serve", parents=[sniff], help="Advertise an experimental receiver")
     offer.add_argument("--name", default="NeoLab")
     offer.add_argument("--peer", type=Path, help="File with the enrolled NEO's 16 hex digits")
+    offer.add_argument("--offer-file", type=Path, help="Offer one short ASCII text via Cmd+O")
     offer.add_argument("--pan", type=lambda v: int(v, 0), default=0x6e32)
     args = cli.parse_args()
+    if args.cmd == "inbox":
+        from .inbox import Inbox
+        db = Inbox(Path("local/inbox.sqlite"))
+        if args.op == "list":
+            for doc in db.list():
+                print(json.dumps(doc))
+        else:
+            print(db.export(args.id, Path("local/exports")))
+        db.db.close()
+        return
     if args.cmd == "replay":
         with args.path.open("rb") as source:
             for us, raw in pcap.replay(source):
@@ -53,9 +67,18 @@ def main():
         peer = args.peer.read_text(encoding="ascii").strip()
         if not re.fullmatch("[0-9a-fA-F]{16}", peer) or int(peer, 16) in (0, 2**64 - 1):
             cli.error("Invalid peer address")
-    with serial.Serial(args.port or boards[0], 115200, timeout=.1, write_timeout=1) as port:
-        capture.listen(port, args.channel, args.dwell, args.rssi, args.seconds, root, args.action,
-                       getattr(args, "name", None), getattr(args, "pan", None), peer)
+    download = None
+    if getattr(args, "offer_file", None):
+        from .services import prepare_download
+        if not peer:
+            cli.error("--offer-file requires --peer")
+        download = prepare_download(args.offer_file)
+    try:
+        with serial.Serial(args.port or boards[0], 115200, timeout=.1, write_timeout=1) as port:
+            capture.listen(port, args.channel, args.dwell, args.rssi, args.seconds, root, args.action,
+                           getattr(args, "name", None), getattr(args, "pan", None), peer, download)
+    except KeyboardInterrupt:
+        print("Stopped")
 
 
 if __name__ == "__main__":
