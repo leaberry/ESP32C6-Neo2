@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 
 
@@ -61,7 +62,7 @@ class Inbox:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA synchronous=FULL")
-        if self.db.execute("PRAGMA user_version").fetchone()[0] > 1:
+        if self.db.execute("PRAGMA user_version").fetchone()[0] > 2:
             raise ValueError("inbox requires a newer host")
         with self.db:
             self.db.execute("""CREATE TABLE IF NOT EXISTS documents(
@@ -69,7 +70,28 @@ class Inbox:
                 transaction_id TEXT NOT NULL, name BLOB NOT NULL, sha256 TEXT NOT NULL,
                 original BLOB NOT NULL, content BLOB NOT NULL,
                 UNIQUE(source,transaction_id))""")
-            self.db.execute("PRAGMA user_version=1")
+            self.db.execute("""CREATE TABLE IF NOT EXISTS offers(
+                source TEXT PRIMARY KEY, request TEXT NOT NULL, token TEXT NOT NULL,
+                transfer INTEGER, ri INTEGER)""")
+            self.db.execute("PRAGMA user_version=2")
+
+    def offer(self, source, request):
+        with self.db:
+            self.db.execute("""INSERT INTO offers(source,request,token) VALUES(?,?,?)
+                            ON CONFLICT(source) DO UPDATE SET token=excluded.token,
+                            request=excluded.request, transfer=NULL, ri=NULL
+                            WHERE request != excluded.request""",
+                            (source, request, secrets.token_hex(12)))
+
+    def receive(self, source, transfer, ri, body):
+        with self.db:
+            self.db.execute("""UPDATE offers SET transfer=?, ri=?
+                            WHERE source=? AND transfer IS NULL""", (transfer, ri, source))
+            row = self.db.execute("SELECT * FROM offers WHERE source=?", (source,)).fetchone()
+            if row is None or not body.startswith(br"{nf\i 1{nm\ File}{bd\ "):
+                raise ValueError("no matching upload offer")
+            key = f"{row['token']}-{row['transfer']}-{row['ri']}"
+            return self.put(source, key, body)
 
     def put(self, source, transaction_id, body):
         name, content = unpack(body)

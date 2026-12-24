@@ -102,3 +102,48 @@ values. Do not interpret the numbers as grades without a known session.
 The captured names and bytes describe this NEO and local server. They do not
 establish compatibility with all applet versions. For privacy the normal
 capture path omits application payloads. Inspect document data via the inbox.
+
+## Cmd+O
+
+In run rp5 the NEO requested /receivefile on service 70. The empty request
+received a 300 list offering Home. The next empty request had an hs header.
+The host sent 200 and a single nf element with one bd child. The prefix
+matches the applet literal at 0xc400 used at 0x5d4c. The applet then
+restored the user agent. No file is available unless the operator explicitly
+supplies one at startup. The reply uses CR for line breaks. A 200 reply did
+not load any text. The check at 0x5d72 requires internal result 13, which
+0x62b0 maps from SDTP 1200. Run rp7 confirmed this on a real NEO.
+
+## MathFacts in a Flash RP
+
+The stock applet sends XML on /rpss, service 65. Every row below represents a
+request seen on the radio. Offsets refer to the Manager applet, which may
+differ from the installed build. The host implements a private class called
+Home with synthetic students test1 through test3. There is no upstream server.
+
+| Request | Fields and evidence |
+| --- | --- |
+| RP OLM lg v2 | u and p1. Never log their values. The RES element needs a equal to alw and ut equal to 1. Code at 0x37ba stores ut at offset 0x27. Code at 0x964e compares it to the string 1. APP v is 5. |
+| MF MRT scl v1 | uid and csy. Code at 0x3b98 passes the RES element to 0x503a. Set ca on RES and put the C element directly inside it. cid, sid, d and t select a class. A nested CL with ca fails. |
+| lk v3 | uid with cmd l or u. The applet builds these at 0x11e6e and 0x11ec0. The single local client requests a lock before asking for levels and releases it on exit. |
+| pml v4 | uid, csy, cid and sid. The empty lvl branch at 0x457a means no previously mastered level. |
+| ptd v1 | Same four IDs. The installed applet requests v1 even though the archive contains v2. Code from 0x3d52 through 0x4352 reads session, level and preference attributes. Values other than the observed work and level selection remain experimental. |
+| gsd v3 | uid, cid, sid, lid, w and lv. The applet asks for work P during practice. Code at 0x47f6 reads ti and 0x4846 selects Q children of ITEMS. Code at 0x5530 checks the one-based index. NeoLab generates the arithmetic. |
+| ssd v3 | sd and lv. At 0xbc6e the applet chooses between the 20-field Y form and the 21-field N form. The parser at 0x49ea reads wh. |
+
+The applet sends Y at the start. The first field is index zero. Fields
+2 through 6 hold session, student, class, user and level. Field 7 is the
+constant 4 from 0x47b4. The N form inserts the wh string at index 1,
+moving the session to index 3. This matters for retries after a host
+restart. The host verifies both the original device and the student IDs.
+It saves the two messages separately and refuses conflicting finals.
+
+For multiple choice, ck is the one-based index of the right answer in
+d1 through d3. The applet subtracts one at 0x9ff6 and indexes a table of
+15-byte strings. Setting ans alone leaves no valid choice on screen.
+At 0xb352 and 0xb3a4 the applet appends a zero for an error or a one
+for a correct answer. At 0xb408 it scales quarter-second ticks by 250.
+The N message carries these vectors at indices 9 and 10 with underscore
+separators. Index 11 counts attempted problems and 16 gives the question
+count. The last field indicates P or T. The report sums item times in
+seconds. Raw submissions remain available in the private database.

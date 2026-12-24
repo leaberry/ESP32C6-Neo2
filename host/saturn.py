@@ -72,7 +72,7 @@ class Message:
         if not separator or len(head) > 1024:
             raise ValueError("missing or oversized SDTP header")
         line, *rest = head.decode("ascii").split("\r\n")
-        if not re.fullmatch(r"SDTP/1\.0 (/[a-zA-Z0-9_-]{1,40}|[0-9]{3})", line):
+        if not re.fullmatch(r"SDTP/1\.0 (/[a-zA-Z0-9_-]{1,40}|[0-9]{3}|1200)", line):
             raise ValueError("unrecognized SDTP start line")
         headers = {}
         for item in rest:

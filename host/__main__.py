@@ -10,6 +10,14 @@ def main():
     cli = argparse.ArgumentParser(prog="neo-receiver")
     commands = cli.add_subparsers(dest="cmd", required=True)
     commands.add_parser("devices")
+    math = commands.add_parser("math").add_subparsers(dest="op", required=True)
+    student = argparse.ArgumentParser(add_help=False)
+    student.add_argument("--student", required=True, choices=("test1", "test2", "test3"))
+    report = math.add_parser("results", parents=[student])
+    report.add_argument("--format", choices=("json", "csv"), default="json")
+    assign = math.add_parser("assign", parents=[student])
+    assign.add_argument("--level", type=int, choices=(1, 2), required=True)
+    assign.add_argument("--work", choices=("practice", "test"), required=True)
     inbox = commands.add_parser("inbox").add_subparsers(dest="op", required=True)
     inbox.add_parser("list")
     inbox.add_parser("export").add_argument("id", type=int)
@@ -29,6 +37,28 @@ def main():
     offer.add_argument("--offer-file", type=Path, help="Offer one short ASCII text via Cmd+O")
     offer.add_argument("--pan", type=lambda v: int(v, 0), default=0x6e32)
     args = cli.parse_args()
+    if args.cmd == "math":
+        from . import results
+        sid = args.student[-1]
+        folder = Path("local")
+        if args.op == "assign":
+            with results.connect(folder) as db:
+                db.execute("UPDATE students SET level=?,work=? WHERE id=?",
+                           (args.level, args.work[0].upper(), sid))
+            print(args.student, args.level, args.work)
+        else:
+            rows = results.results(folder, sid)
+            if args.format == "json":
+                print(json.dumps(rows, indent=2))
+            else:
+                import csv
+                import sys
+                writer = csv.DictWriter(sys.stdout, fieldnames=(
+                    "student", "level", "work", "received", "status", "correct", "incorrect", "total", "elapsed"),
+                    lineterminator="\n")
+                writer.writeheader()
+                writer.writerows(rows)
+        return
     if args.cmd == "inbox":
         from .inbox import Inbox
         db = Inbox(Path("local/inbox.sqlite"))

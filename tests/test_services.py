@@ -31,10 +31,14 @@ class ServiceTest(unittest.TestCase):
         self.assertIn(b"Inbox", dest.body)
         offer = self.call(70, "/sendfile", hs="1")
         self.assertEqual(offer.route, "307")
-        self.assertFalse((self.root / "inbox.sqlite").exists())
         data = offer.body[:-1] + br"{bd\ NEO TEST 1}}"
         for transfer in (3, 3, 4):
             self.assertEqual(self.call(70, "/sendfile", data, transfer).route, "200")
+        self.server = Services("0102030405060708", self.root)
+        self.assertEqual(self.call(70, "/sendfile", data, 5).route, "200")
+        self.files()
+        self.call(70, "/sendfile", transfer=6, hs="1")
+        self.assertEqual(self.call(70, "/sendfile", data, 7).route, "200")
         db = Inbox(self.root / "inbox.sqlite")
         self.addCleanup(db.db.close)
         self.assertEqual([d["bytes"] for d in db.list()], [10, 10])

@@ -33,7 +33,7 @@ class Services:
     def reset(self):
         self.session = secrets.token_hex(12)
         self.app = None
-        self.practice = Practice()
+        self.practice = Practice(self.folder, self.source)
 
     def handle(self, service, transfer, msg, log):
         if service == 65 and msg.route == "/rpss":
@@ -51,18 +51,20 @@ class Services:
             if not msg.body and "hs" not in msg.headers:
                 return msg.response(choices(b"Open From", [(1, b"Home")]), 300)
             if msg.headers.get("hs") == "1" and not msg.body:
-                return msg.response(self.download)
+                return msg.response(self.download, 1200)
             return msg.response(code=400)
-        if service == 70 and self.app == "files" and msg.route == "/sendfile":
-            if not msg.body:
-                if "hs" not in msg.headers:
-                    return msg.response(choices(b"Send To", [(1, b"Inbox")]), 300)
-                return msg.response(br"{nf\i 1{nm\ File}}", 307)
+        if service == 70 and msg.route == "/sendfile" and (self.app == "files" or msg.body):
+            if not msg.body and "hs" not in msg.headers:
+                return msg.response(choices(b"Send To", [(1, b"Inbox")]), 300)
             response = msg.response()
             db = Inbox(self.folder / "inbox.sqlite")
             try:
-                key = f"{self.session}-{transfer}-{msg.headers['ri']}"
-                doc = db.put(self.source, key, msg.body)
+                if not msg.body:
+                    if msg.headers["hs"] != "1":
+                        return msg.response(code=400)
+                    db.offer(self.source, f"{self.session}-{transfer}-{msg.headers['ri']}")
+                    return msg.response(br"{nf\i 1{nm\ File}}", 307)
+                doc = db.receive(self.source, transfer, int(msg.headers["ri"]), msg.body)
                 log(document=doc)
             finally:
                 db.db.close()

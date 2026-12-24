@@ -1,5 +1,6 @@
 import json
 import secrets
+import sqlite3
 import struct
 import time
 from datetime import datetime, timezone
@@ -14,10 +15,11 @@ def utc(us):
     return datetime.fromtimestamp(us / 1e6, timezone.utc).isoformat(timespec="microseconds")
 
 
-def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=None, peer=None, download=None):
+def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=None, peer=None, download=None,
+           folder=Path("local")):
     decoder = Decoder()
     assembler = saturn.Assembler()
-    services = Services(peer, download=download) if peer else None
+    services = Services(peer, folder, download) if peer else None
     mid = secrets.randbelow(0xffffffff) + 1
     passive = Record(CONFIGURE, mid, channel, rssi, 0, 0, struct.pack("<H", dwell))
     request = Record(OFFER, mid, channel, rssi, 0, int.from_bytes(name.encode(), "little"),
@@ -33,6 +35,8 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
 
         def log(**row):
             print(json.dumps(row), file=events, flush=True)
+            if "document" in row or "submission" in row:
+                print("Saved", row.get("document", row.get("submission")), flush=True)
 
         log(start=utc(time.time_ns() // 1000), port=port.name, action=action,
             channel=channel, dwell_ms=dwell, rssi_min=rssi, name=name, pan=pan)
@@ -93,6 +97,10 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                         if services:
                             services.reset()
                     if fields["frame"] == "data" and rec.kind == RX:
+                        if (fields.get("src") != "0001" or fields.get("dst") != "0000"
+                                or fields.get("protected")):
+                            log(**meta, rejected="unexpected MAC source or destination")
+                            continue
                         fragment = bytes.fromhex(fields["body"])
                         log(**meta, size=len(fragment), prefix=fragment[:8].hex())
                         try:
@@ -109,8 +117,12 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                                 transfer=transfer, headers=sorted(msg.headers))
                             if not services:
                                 continue
-                            reply = services.handle(service, transfer, msg,
-                                                    lambda **row: log(**meta, **row))
+                            try:
+                                reply = services.handle(service, transfer, msg,
+                                                        lambda **row: log(**meta, **row))
+                            except (ValueError, sqlite3.Error) as error:
+                                log(**meta, rejected=type(error).__name__)
+                                reply = msg.response(code=503)
                             if reply:
                                 if len(reply) > 32 * saturn.BLOCK:
                                     raise ValueError("downlink capacity exceeded")

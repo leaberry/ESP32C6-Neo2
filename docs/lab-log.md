@@ -39,3 +39,25 @@ exact ten ASCII bytes and share SHA-256
 `062cc628c7ae82030948e8fc5e083907106aac1ac24bd80560d45d3f8104a806`.
 We reopened the database and checked the UTF-8 export. The filename File is a
 receiver-supplied label. No original slot name was observed.
+
+## Local RP and text retrieval
+
+All runs below used build E. Login means opening MathFacts in a Flash RP,
+confirming NeoLab and using a synthetic account. Practice means choosing
+the current level and confirming the start. Open means Cmd+O from an empty
+AlphaWord slot on NeoLab. Run times mark the first relevant request.
+
+| Run and UTC | Action and result |
+| --- | --- |
+| rp1 22:31:55 | Login with test1. Student type S failed the student check. |
+| rp2 22:34:25 | Student type 1 passed. The NEO requested classes but reported no enrollment. |
+| rp3 22:35:38 | Adding a count inside CL made no difference. |
+| rp4 22:36:26 | A direct class under RES with ca 1 worked. The applet then requested a lock twice and reported a connection failure. |
+| rp5 22:37:46 | Login, lock, previous levels, current level and question request succeeded. The applet retried a 20-field submission at the start. Open at 22:39:21 restored the applet without loading text when given 200. |
+| rp6 22:39:58 | Host preparation only. No exercise. |
+| rp7 22:41 | Open with status 1200 loaded HELLO FROM C6. Login at 22:42:37 followed by Practice. The 20-field message at 22:42:54 marked the start. The owner saw four questions without valid choices. |
+| rp8 22:43:48 | A 21-field final arrived twice after the receiver restarted. The host rejected both because the extra wh shifted the session ID. |
+| rp9 22:44:33 | The owner retried. After correcting the offset, the database saved one submission. Marked invalid choices and excluded from scoring. The applet also requested st twice. |
+| rp10 22:45 | A fresh practice included the sum among three choices but it 1 hid the first operand. The user stopped at that problem. |
+| rp11 22:48 | Host restarted after login but before level selection. No questions sent. |
+| rp12 22:48 | The applet retried pml without an active login. A new login is needed after this interruption. |
