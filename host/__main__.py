@@ -10,6 +10,9 @@ def main():
     cli = argparse.ArgumentParser(prog="neo-receiver")
     commands = cli.add_subparsers(dest="cmd", required=True)
     commands.add_parser("devices")
+    enroll = commands.add_parser("enroll")
+    enroll.add_argument("events", type=Path)
+    enroll.add_argument("--peer", type=Path, default=Path("local/peer.txt"))
     math = commands.add_parser("math").add_subparsers(dest="op", required=True)
     student = argparse.ArgumentParser(add_help=False)
     student.add_argument("--student", required=True, choices=("test1", "test2", "test3"))
@@ -34,10 +37,17 @@ def main():
     commands.add_parser("sniff", parents=[sniff])
     offer = commands.add_parser("serve", parents=[sniff], help="Advertise an experimental receiver")
     offer.add_argument("--name", default="NeoLab")
-    offer.add_argument("--peer", type=Path, help="File with the enrolled NEO's 16 hex digits")
+    offer.add_argument("--peer", type=Path, help="Roster with one NEO address per line")
     offer.add_argument("--offer-file", type=Path, action="append", help="Offer a short ASCII text via Cmd+O. Repeat for a menu.")
     offer.add_argument("--pan", type=lambda v: int(v, 0), default=0x6e32)
     args = cli.parse_args()
+    if args.cmd == "enroll":
+        from .roster import enroll
+        try:
+            print("Enrolled device", enroll(args.peer, args.events))
+        except (OSError, ValueError) as error:
+            cli.error(str(error))
+        return
     if args.cmd == "math":
         from . import results
         sid = args.student[-1]
@@ -99,10 +109,11 @@ def main():
     root = args.out or Path("local") / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     peer = None
     if getattr(args, "peer", None):
-        import re
-        peer = args.peer.read_text(encoding="ascii").strip()
-        if not re.fullmatch("[0-9a-fA-F]{16}", peer) or int(peer, 16) in (0, 2**64 - 1):
-            cli.error("Invalid peer address")
+        from .roster import validate
+        try:
+            peer = validate(args.peer.read_text(encoding="ascii"))
+        except (OSError, ValueError) as error:
+            cli.error(str(error))
     download = None
     if getattr(args, "offer_file", None):
         from .services import prepare_menu

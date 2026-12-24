@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import mac, pcap, saturn
+from .roster import validate
 from .services import Services
 from .wire import CONFIGURE, STATUS, RX, OFFER, TX, PEER, REPLY, Decoder, Record
 
@@ -18,15 +19,16 @@ def utc(us):
 def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=None, peer=None, download=None,
            folder=Path("local")):
     decoder = Decoder()
-    assembler = saturn.Assembler()
-    services = Services(peer, folder, download) if peer else None
+    peers = validate(peer) if peer else []
+    clients = {i: Services(p, folder, download) for i, p in enumerate(peers, 1)}
+    assemblers = {i: saturn.Assembler() for i in clients}
     mid = secrets.randbelow(0xffffffff) + 1
     passive = Record(CONFIGURE, mid, channel, rssi, 0, 0, struct.pack("<H", dwell))
     request = Record(OFFER, mid, channel, rssi, 0, int.from_bytes(name.encode(), "little"),
                      struct.pack("<H", pan)) if name else passive
     config = request.encode()
-    if peer:
-        config += Record(PEER, mid, channel, rssi, 0, int(peer, 16), request.payload).encode()
+    for i, p in enumerate(peers, 1):
+        config += Record(PEER, mid, channel, rssi, i, int(p, 16), request.payload).encode()
     root.mkdir(parents=True, exist_ok=False)
     with (root / "frames.pcap").open("xb") as frames, \
             (root / "events.jsonl").open("x", encoding="utf8") as events:
@@ -59,13 +61,13 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
             elif now - start >= seconds:
                 break
             elif name and now - last_send >= 6:
-                port.write(config)
+                port.write(request.encode())
                 last_send = now
             for rec in decoder.feed(port.read(min(4096, port.in_waiting or 1))):
                 if offset is None:
                     if rec.kind != STATUS or rec.mid != request.mid:
                         continue
-                    if rec.lqi != (2 if peer else int(bool(name))):
+                    if rec.lqi != (1 + len(peers) if peer else int(bool(name))):
                         continue
                     if (rec.channel, rec.rssi, rec.status()["dwell_ms"]) != (channel, rssi, dwell):
                         raise ValueError("Receiver rejected configuration")
@@ -92,15 +94,21 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                             name and fields.get("dst_pan") == f"{pan:04x}"):
                         log(**meta, other=fields.get("command", fields["frame"]), rssi=rec.rssi)
                         continue
-                    if fields.get("command") == "association_request":
-                        assembler = saturn.Assembler()
-                        if services:
-                            services.reset()
+                    src = fields.get("src", "")
+                    if fields.get("command") == "association_request" and src in peers:
+                        slot = peers.index(src) + 1
+                        assemblers[slot] = saturn.Assembler()
+                        clients[slot].reset()
+                        meta["slot"] = slot
                     if fields["frame"] == "data" and rec.kind == RX:
-                        if (fields.get("src") != "0001" or fields.get("dst") != "0000"
+                        slot = int(src or "0", 16)
+                        if (len(src) != 4 or slot not in clients or fields.get("dst") != "0000"
                                 or fields.get("protected")):
                             log(**meta, rejected="unexpected MAC source or destination")
                             continue
+                        services = clients[slot]
+                        assembler = assemblers[slot]
+                        meta["slot"] = slot
                         fragment = bytes.fromhex(fields["body"])
                         log(**meta, size=len(fragment), prefix=fragment[:8].hex())
                         try:
@@ -115,8 +123,6 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                             service, transfer = fragment[1], fragment[4]
                             log(**meta, route=msg.route, size=len(msg.body), service=service,
                                 transfer=transfer, headers=sorted(msg.headers))
-                            if not services:
-                                continue
                             try:
                                 reply = services.handle(service, transfer, msg,
                                                         lambda **row: log(**meta, **row))
@@ -127,7 +133,7 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                                 if len(reply) > 32 * saturn.BLOCK:
                                     raise ValueError("downlink capacity exceeded")
                                 for part in saturn.fragments(reply, service, transfer):
-                                    port.write(Record(REPLY, mid, channel, 0, 0, 0, part).encode())
+                                    port.write(Record(REPLY, mid, channel, 0, slot, 0, part).encode())
                         except ValueError as error:
                             log(**meta, rejected=type(error).__name__)
                         continue

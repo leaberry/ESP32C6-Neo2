@@ -10,6 +10,7 @@ class ReplayPort:
         self.block = block
         self.buffer = bytearray()
         self.replies = []
+        self.routed = []
 
     def reset_input_buffer(self):
         self.buffer.clear()
@@ -21,16 +22,16 @@ class ReplayPort:
     def write(self, data):
         command, *rest = Decoder().feed(data)
         if command.kind == REPLY:
+            self.routed.append(command)
             self.replies.append(command.payload)
             return len(data)
         if command.kind not in (CONFIGURE, OFFER):
             raise ValueError("unknown simulation command")
         active = int(command.kind == OFFER)
-        if rest:
-            peer, = rest
-            if not active or peer.kind != PEER or peer.mid != command.mid:
+        for i, peer in enumerate(rest, 1):
+            if not active or peer.lqi != i or peer.kind != PEER or peer.mid != command.mid:
                 raise ValueError("unexpected peer")
-            active = 2
+            active = i + 1
         dwell = 0 if active else int.from_bytes(command.payload, "little")
         body = STATUS_BODY.pack(0, 0, dwell, bytes(32), b"simulation")
         self.buffer.extend(Record(STATUS, command.mid, command.channel, command.rssi,

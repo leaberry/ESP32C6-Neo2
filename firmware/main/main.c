@@ -43,21 +43,26 @@ static uint8_t tx[128], bsn;
 static volatile bool busy;
 static volatile uint8_t result;
 static int64_t sent_at;
-static uint8_t eui[8], peer[8], dsn;
-static volatile bool paired_mode;
-static int64_t pending_until;
-static uint32_t offer_id;
-static QueueHandle_t downlink;
-static int64_t expires;
-static const uint8_t short_id[] = {1, 0};
-static unsigned retries;
+#define MAX_PEERS 16
+_Static_assert(CONFIG_IEEE802154_PENDING_TABLE_SIZE >= MAX_PEERS, "Increase pending table");
+typedef struct {
+    uint8_t addr[8], short_id[2];
+    int64_t pending_until, expires;
+    QueueHandle_t downlink;
+    unsigned retries;
+} link_t;
 
-static void cancel_reply(void)
+static uint8_t eui[8], dsn, count;
+static link_t links[MAX_PEERS];
+static volatile bool paired_mode;
+static uint32_t offer_id;
+
+static void cancel_reply(link_t *link)
 {
-    xQueueReset(downlink);
-    esp_ieee802154_clear_pending_addr(short_id, true);
-    expires = 0;
-    retries = 0;
+    xQueueReset(link->downlink);
+    esp_ieee802154_clear_pending_addr(link->short_id, true);
+    link->expires = 0;
+    link->retries = 0;
 }
 
 static void radio_mode(bool enable)
@@ -66,12 +71,18 @@ static void radio_mode(bool enable)
     ESP_ERROR_CHECK(esp_ieee802154_set_promiscuous(!enable));
     ESP_ERROR_CHECK(esp_ieee802154_set_coordinator(enable));
     ESP_ERROR_CHECK(esp_ieee802154_reset_pending_table(false));
-    cancel_reply();
+    ESP_ERROR_CHECK(esp_ieee802154_reset_pending_table(true));
+    if (!enable) {
+        for (int i = 0; i < count; ++i) {
+            cancel_reply(&links[i]);
+            links[i].pending_until = 0;
+        }
+        count = 0;
+    }
     ESP_ERROR_CHECK(esp_ieee802154_set_pending_mode(ESP_IEEE802154_AUTO_PENDING_ENABLE));
     ESP_ERROR_CHECK(esp_ieee802154_set_panid(enable ? pan : 0xffff));
     ESP_ERROR_CHECK(esp_ieee802154_set_short_address(enable ? 0 : 0xffff));
     ESP_ERROR_CHECK(esp_ieee802154_set_extended_address(eui));
-    pending_until = 0;
     paired_mode = enable;
     ESP_ERROR_CHECK(esp_ieee802154_receive());
 }
@@ -127,34 +138,38 @@ static void beacon(const packet_t *p)
     send_frame();
 }
 
-static bool from_peer(const packet_t *p, size_t *body)
+static link_t * from_peer(const packet_t *p, size_t *body)
 {
     const uint8_t *f = p->bytes;
     if (!paired_mode || p->size < 10 || f[1] & 0x33 || (f[0] & 0x88) ||
             f[3] != (uint8_t)pan || f[4] != (pan >> 8)) {
-        return false;
+        return NULL;
     }
     size_t pos = 7;
     if ((f[1] & 12) == 12) {
         if (p->size < 14 || memcmp(f + 5, eui, 8)) {
-            return false;
+            return NULL;
         }
         pos = 13;
     } else if ((f[1] & 12) != 8 || f[5] || f[6]) {
-        return false;
+        return NULL;
     }
     if (!(f[0] & 64)) {
         pos += 2;
     }
-    if ((f[1] & 0xc0) == 0xc0 && p->size > pos + 8 && !memcmp(f + pos, peer, 8)) {
+    if ((f[1] & 0xc0) == 0xc0 && p->size > pos + 8) {
         *body = pos + 8;
-        return true;
-    }
-    if ((f[1] & 0xc0) == 0x80 && p->size > pos + 2 && f[pos] == 1 && !f[pos + 1]) {
+        for (int i = 0; i < count; ++i) {
+            if (!memcmp(f + pos, links[i].addr, 8)) {
+                return &links[i];
+            }
+        }
+    } else if ((f[1] & 0xc0) == 0x80 && p->size > pos + 2 &&
+               f[pos] && f[pos] <= count && !f[pos + 1]) {
         *body = pos + 2;
-        return true;
+        return &links[f[pos] - 1];
     }
-    return false;
+    return NULL;
 }
 
 static bool handle_packet(const packet_t *p)
@@ -164,15 +179,16 @@ static bool handle_packet(const packet_t *p)
         return true;
     }
     size_t pos;
-    if (!from_peer(p, &pos)) {
+    link_t *link = from_peer(p, &pos);
+    if (!link) {
         return false;
     }
     if (p->bytes[0] == 0x63 && p->bytes[1] == 0x88 && p->bytes[pos] == 4 &&
-            expires && !busy && !result) {
+            link->expires && !busy && !result) {
         packet_t fragment;
-        if (xQueuePeek(downlink, &fragment, 0)) {
+        if (xQueuePeek(link->downlink, &fragment, 0)) {
             uint8_t prefix[] = {fragment.size + 11, 0x61, 0x88, ++dsn, pan & 255,
-                                pan >> 8, 1, 0, 0, 0};
+                                pan >> 8, link->short_id[0], 0, 0, 0};
             memcpy(tx, prefix, sizeof(prefix));
             memcpy(tx + sizeof(prefix), fragment.bytes, fragment.size);
             send_frame();
@@ -183,20 +199,21 @@ static bool handle_packet(const packet_t *p)
     }
     uint8_t cmd = p->bytes[pos];
     if (cmd == 1 && p->size == pos + 2) {
-        cancel_reply();
-        ESP_ERROR_CHECK(esp_ieee802154_add_pending_addr(peer, false));
-        pending_until = esp_timer_get_time() + 3000000;
-    } else if (cmd == 4 && pending_until && !busy && !result) {
-        // Compressed PAN, extended addresses, association response, short address 1.
+        cancel_reply(link);
+        ESP_ERROR_CHECK(esp_ieee802154_add_pending_addr(link->addr, false));
+        link->pending_until = esp_timer_get_time() + 3000000;
+    } else if (cmd == 4 && link->pending_until && !busy && !result) {
+        // Compressed PAN, extended addresses, association response, assigned short address.
         uint8_t response[] = {27, 0x63, 0xcc, ++dsn, pan & 255, pan >> 8};
         memcpy(tx, response, sizeof(response));
-        memcpy(tx + 6, peer, 8);
+        memcpy(tx + 6, link->addr, 8);
         memcpy(tx + 14, eui, 8);
         memcpy(tx + 22, "\x02\x01\x00\x00", 4);
+        tx[23] = link->short_id[0];
         send_frame();
     } else if (cmd == 3) {
-        pending_until = 0;
-        esp_ieee802154_clear_pending_addr(peer, false);
+        link->pending_until = 0;
+        esp_ieee802154_clear_pending_addr(link->addr, false);
     }
     return true;
 }
@@ -257,7 +274,7 @@ static void status(uint32_t id)
     const esp_app_desc_t *app = esp_app_get_description();
     memcpy(s.elf, app->app_elf_sha256, 32);
     memcpy(s.idf, app->idf_ver, 32);
-    emit((header_t){.type = STATUS, .id = id, .channel = channel, .rssi = threshold, .lqi = paired_mode ? 2 : !!deadline,
+    emit((header_t){.type = STATUS, .id = id, .channel = channel, .rssi = threshold, .lqi = paired_mode ? 1 + count : !!deadline,
                     .length = sizeof(s), .us = esp_timer_get_time()}, &s);
 }
 
@@ -289,16 +306,18 @@ static void ingest(uint8_t byte)
         memmove(buf, buf + 1, --used);
     }
     if (h.type == REPLY) {
-        if (paired_mode && deadline && channel == h.channel && h.id == offer_id &&
+        uint8_t slot = h.lqi ? h.lqi : 1;
+        if (slot <= count && paired_mode && deadline && channel == h.channel && h.id == offer_id &&
                 buf[sizeof(h)] == 0x18) {
+            link_t *link = &links[slot - 1];
             packet_t fragment = {.size = h.length};
             memcpy(fragment.bytes, buf + sizeof(h), h.length);
-            if (xQueueSend(downlink, &fragment, 0) == pdTRUE) {
-                ESP_ERROR_CHECK(esp_ieee802154_add_pending_addr(short_id, true));
-                expires = esp_timer_get_time() + 15000000;
+            if (xQueueSend(link->downlink, &fragment, 0) == pdTRUE) {
+                ESP_ERROR_CHECK(esp_ieee802154_add_pending_addr(link->short_id, true));
+                link->expires = esp_timer_get_time() + 15000000;
             } else {
                 dropped++;
-                cancel_reply();
+                cancel_reply(link);
             }
         }
         used = 0;
@@ -313,10 +332,17 @@ static void ingest(uint8_t byte)
         return;
     }
     if (h.type == PEER) {
+        unsigned slot = h.lqi ? h.lqi : 1;
         if (deadline && h.id == offer_id && ms == pan && channel == h.channel &&
-                (!paired_mode || !memcmp(peer, &h.us, 8))) {
+                slot <= MAX_PEERS && slot == count + 1 && h.us != UINT64_MAX) {
+            for (int i = 0; i < count; ++i) {
+                if (!memcmp(links[i].addr, &h.us, 8)) {
+                    return;
+                }
+            }
+            memcpy(links[count].addr, &h.us, 8);
+            ++count;
             if (!paired_mode) {
-                memcpy(peer, &h.us, 8);
                 radio_mode(true);
             }
             status(h.id);
@@ -350,9 +376,12 @@ void app_main(void)
     usb_serial_jtag_driver_config_t usb = {.rx_buffer_size = 512, .tx_buffer_size = 4096};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     packets = xQueueCreate(32, sizeof(packet_t));
-    downlink = xQueueCreate(32, sizeof(packet_t));
     configASSERT(packets);
-    configASSERT(downlink);
+    for (int i = 0; i < MAX_PEERS; ++i) {
+        links[i].short_id[0] = i + 1;
+        links[i].downlink = xQueueCreate(32, sizeof(packet_t));
+        configASSERT(links[i].downlink);
+    }
     ESP_ERROR_CHECK(esp_ieee802154_enable());
     uint8_t mac[8];
     ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_IEEE802154));
@@ -378,26 +407,31 @@ void app_main(void)
                 radio_mode(false);
             }
         }
-        if (pending_until && (now >= pending_until || (result == 1 && tx[1] == 0x63))) {
-            esp_ieee802154_clear_pending_addr(peer, false);
-            pending_until = 0;
-        }
-        if (expires && now >= expires) {
-            cancel_reply();
+        for (int i = 0; i < count; ++i) {
+            link_t *link = &links[i];
+            if (link->pending_until && (now >= link->pending_until ||
+                    (result == 1 && tx[1] == 0x63 && !memcmp(tx + 6, link->addr, 8)))) {
+                esp_ieee802154_clear_pending_addr(link->addr, false);
+                link->pending_until = 0;
+            }
+            if (link->expires && now >= link->expires) {
+                cancel_reply(link);
+            }
         }
         if (result && !busy) {
-            if (tx[1] == 0x61 && expires) {
+            if (tx[1] == 0x61 && tx[6] && tx[6] <= count) {
+                link_t *link = &links[tx[6] - 1];
                 if (result == 1) {
                     packet_t sent;
-                    xQueueReceive(downlink, &sent, 0);
-                    retries = 0;
-                    if (!uxQueueMessagesWaiting(downlink)) {
-                        cancel_reply();
+                    xQueueReceive(link->downlink, &sent, 0);
+                    link->retries = 0;
+                    if (!uxQueueMessagesWaiting(link->downlink)) {
+                        cancel_reply(link);
                     } else {
-                        expires = now + 15000000;
+                        link->expires = now + 15000000;
                     }
-                } else if (++retries >= 4) {
-                    cancel_reply();
+                } else if (++link->retries >= 4) {
+                    cancel_reply(link);
                 }
             }
             emit((header_t){.type = TX, .id = ++serial_id, .channel = channel,
