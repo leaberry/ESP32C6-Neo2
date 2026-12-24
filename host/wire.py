@@ -4,7 +4,7 @@ from zlib import crc32
 
 HEADER = struct.Struct("<2sBBIHBbBQ")
 STATUS_BODY = struct.Struct("<IIH32s32s")
-CONFIGURE, STATUS, RX = 1, 2, 3
+CONFIGURE, STATUS, RX, OFFER, TX = range(1, 6)
 MAGIC = b"N2"
 MAX_PAYLOAD = 125
 
@@ -46,9 +46,9 @@ class Decoder:
                 del buf[:start if start >= 0 else len(buf) - 1]
                 continue
             _, version, kind, mid, length, ch, rssi, lqi, us = HEADER.unpack_from(buf)
-            valid = (kind == CONFIGURE and length == 2 or
+            valid = (kind in (CONFIGURE, OFFER) and length == 2 or
                      kind == STATUS and length == STATUS_BODY.size or
-                     kind == RX and 3 <= length <= MAX_PAYLOAD)
+                     kind in (RX, TX) and 3 <= length <= MAX_PAYLOAD)
             end = HEADER.size + length
             if version == 1 and valid and 11 <= ch <= 25:
                 if len(buf) < end + 4:

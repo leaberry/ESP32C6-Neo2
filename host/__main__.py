@@ -11,7 +11,7 @@ def main():
     commands = cli.add_subparsers(dest="cmd", required=True)
     commands.add_parser("devices")
     commands.add_parser("replay").add_argument("path", type=Path)
-    sniff = commands.add_parser("sniff")
+    sniff = argparse.ArgumentParser(add_help=False)
     sniff.add_argument("--channel", type=int, choices=range(11, 26), default=15)
     sniff.add_argument("--port")
     sniff.add_argument("--dwell", type=int, default=0, help="ms/channel, zero holds one channel")
@@ -19,6 +19,10 @@ def main():
     sniff.add_argument("--seconds", type=int, default=90)
     sniff.add_argument("--out", type=Path)
     sniff.add_argument("--action", default="baseline")
+    commands.add_parser("sniff", parents=[sniff])
+    offer = commands.add_parser("serve", parents=[sniff], help="Advertise an experimental receiver")
+    offer.add_argument("--name", default="NeoLab")
+    offer.add_argument("--pan", type=lambda v: int(v, 0), default=0x6e32)
     args = cli.parse_args()
     if args.cmd == "replay":
         with args.path.open("rb") as source:
@@ -36,11 +40,15 @@ def main():
         cli.error("Specify --port for the receiver")
     if args.dwell and not 10 <= args.dwell <= 5000:
         cli.error("Use 10 to 5000 ms dwell, or 0 for a fixed channel")
+    if args.cmd == "serve" and (args.dwell or not 0 < args.pan < 65535 or
+                                not args.name.isascii() or not args.name.isalnum() or len(args.name) > 8):
+        cli.error("Use a fixed channel, PAN 1 to 65534 and 1 to 8 ASCII letters or digits")
     if not -100 <= args.rssi <= 0 or not 1 <= args.seconds <= 3600:
         cli.error("Use RSSI -100 to 0 and duration 1 to 3600 seconds")
     root = args.out or Path("local") / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     with serial.Serial(args.port or boards[0], 115200, timeout=.1, write_timeout=1) as port:
-        capture.listen(port, args.channel, args.dwell, args.rssi, args.seconds, root, args.action)
+        capture.listen(port, args.channel, args.dwell, args.rssi, args.seconds, root, args.action,
+                       getattr(args, "name", None), getattr(args, "pan", None))
 
 
 if __name__ == "__main__":

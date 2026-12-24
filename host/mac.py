@@ -38,5 +38,12 @@ def decode(data):
     if kind == 3 and not out["protected"]:
         command = take(1)[0]
         out["command"] = COMMANDS.get(command, f"unknown_{command:02x}")
+    if kind == 0 and not out["protected"]:
+        info = data[cursor:]
+        if len(info) >= 41 and info[2:10] == b"\0\0SATURN":
+            payload = info[4:]
+            out.update(name=payload[10:34].split(b"\0")[0].decode("ascii", "replace"),
+                       receiver_id=payload[34:36][::-1].hex(),
+                       checksum_ok=sum(payload[:-1]) % 256 == payload[-1])
     out["body"] = data[cursor:].hex()
     return out
