@@ -1,0 +1,56 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include "cJSON.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+#define MAX_STUDENTS 16
+#define MAX_FILES 8
+#define MAX_TEXT 1200
+#define MAX_REPLY 3008
+
+typedef struct {
+    char login[17];
+    uint8_t salt[16], digest[32], level, enabled;
+    uint16_t goal;
+} student_t;
+
+typedef struct {
+    char title[17], text[MAX_TEXT + 1];
+    uint8_t published;
+} file_t;
+
+typedef struct {
+    uint32_t version;
+    char site[33], network[9], password[33], prompt[61];
+    int poll, count;
+    uint8_t peers[16][8];
+    student_t students[MAX_STUDENTS];
+    file_t files[MAX_FILES];
+} settings_t;
+
+extern settings_t cfg;
+extern SemaphoreHandle_t site_mutex;
+extern uint32_t last_record;
+extern int64_t enroll_until;
+extern uint8_t votes[16];
+extern long long last_seen[16];
+
+void site_init(void);
+void portal_start(void);
+void usb_poll(void);
+bool save_config(void);
+bool enroll(const uint8_t *address);
+bool record(cJSON *row, int slot, const char *type, int student);
+bool verify_student(int idx, const char *pin);
+void site_lock(void);
+void site_unlock(void);
+cJSON *state(void);
+const char *change(cJSON *cmd);
+void reset_client(int slot);
+void receive_data(int slot, const uint8_t *data, size_t n);
+void reply_data(int slot, uint8_t service, uint8_t transfer, const char *response, size_t length);
+void diagnostics(int slot, const char *route, int status);

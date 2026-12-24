@@ -1,6 +1,6 @@
 # Receiver status
 
-Use the [runbook](README.md) to start the host. The [bench log](docs/lab-log.md)
+Use the [setup guide](README.md) to start a site. The [bench log](docs/lab-log.md)
 records the hardware tests. The [protocol map](docs/protocol.md) distinguishes
 wire observations from static analysis. See [reference versions](docs/evidence.md)
 for reproducible inputs.
@@ -18,10 +18,19 @@ for reproducible inputs.
 | KeyWords Wireless | Local 1 enrolled from device 1. A pre-test upload completed and the host extracted speed and errors. | Check ordinary lessons and the other typing levels. |
 | Beamer | Device 1 beamed text to device 2 through the rear optical ports. Device 2 sent the copy to the C6. | A direct PC endpoint would need separate IrDA hardware. |
 
+## Standalone receiver
+
+The `appliance` project runs the radio, applet services and local dashboard on
+the C6. It stores the site on flash. With the PC host stopped, one NEO opened
+and returned Story and the other completed MathFacts Practice. The exports cover
+the classroom configuration and records. Credentials and device addresses
+stay off the export. Check the [bench log](docs/lab-log.md) for which flows
+were tested in each build.
+
 ## Scope
 
-Keep testing with disposable files and synthetic students. The host has no
+Keep testing with disposable files and synthetic students. NeoLab has no
 school account integration. It does not implement printing, a mastered-level
-catalog, password changes or the full range of classroom preferences. The
+catalog, school password changes or the full range of classroom preferences. The
 radio uses the existing unencrypted setting. There is no background service
 or network listener on this PC.

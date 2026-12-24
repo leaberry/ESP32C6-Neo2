@@ -4,6 +4,9 @@
 /firmware/build*/
 /firmware/sdkconfig
 /firmware/sdkconfig.old
+/appliance/build*/
+/appliance/sdkconfig
+/appliance/sdkconfig.old
 __pycache__/
 *.py[cod]
 *.sqlite*

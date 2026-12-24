@@ -1,0 +1,584 @@
+#include "site.h"
+#include "esp_timer.h"
+#include "esp_random.h"
+#include "esp_crc.h"
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+
+#define EQ(a, b) (!strcmp((a), (b)))
+#define CHUNK 94
+#define XML(x) "<SRP><ART><RES a=\"alw\" " x "/></ART></SRP>"
+#define MF(x) "<SRP><MRT><RES a=\"alw\" " x "/></MRT></SRP>"
+
+typedef struct {
+    char *data;
+    unsigned length;
+    int64_t updated;
+    uint8_t transfer, service;
+    int student, level, quiz, mode, activity;
+    char token[17], answers[4], work;
+    bool started, offered, submitted;
+    uint32_t last_file;
+    int file_ri;
+} client_t;
+
+static client_t clients[16];
+static char body[MAX_REPLY + 1], wire[MAX_REPLY + 1];
+
+void reset_client(int slot)
+{
+    free(clients[slot].data);
+    memset(&clients[slot], 0, sizeof(client_t));
+}
+
+// The applets use a small fixed vocabulary and double-quoted attributes.
+static bool attr(const char *xml, const char *key, char *out, size_t cap)
+{
+    out[0] = 0;
+    char pattern[32];
+    snprintf(pattern, sizeof(pattern), " %s=\"", key);
+    const char *p = strstr(xml, pattern);
+    if (!p)
+        return false;
+    p += strlen(pattern);
+    const char *end = strchr(p, '"');
+    if (!end || end - p >= cap)
+        return false;
+    memcpy(out, p, end - p);
+    out[end - p] = 0;
+    return true;
+}
+
+static int number(const char *s)
+{
+    if (!*s || strlen(s) > 9 || strspn(s, "0123456789") != strlen(s))
+        return -1;
+    return atoi(s);
+}
+
+static int value(const char *p, const char *key)
+{
+    char temp[16];
+    return attr(p, key, temp, sizeof(temp)) ? number(temp) : -1;
+}
+
+static int find_login(const char *user)
+{
+    for (int i = 0; i < MAX_STUDENTS; i++)
+        if (cfg.students[i].enabled && !strcasecmp(cfg.students[i].login, user))
+            return i + 1;
+    return 0;
+}
+
+static int login(client_t *c, const char *xml, bool kw)
+{
+    char user[17], pin[9];
+    c->student = 0;
+    c->mode = 0;
+    c->started = false;
+    c->quiz = 0;
+    c->token[0] = 0;
+    if (attr(xml, "u", user, sizeof(user)) && attr(xml, "p1", pin, sizeof(pin))) {
+        int id = find_login(user);
+        if (id && verify_student(id - 1, pin))
+            c->student = id;
+    }
+    int id = c->student;
+    if (!id)
+        strcpy(body, kw ? "<SRP><KWH><RES a=\"dsl\"/></KWH></SRP>"
+                        : "<SRP><RP><RES a=\"dsl\"><MSG>Use a local account</MSG></RES></RP></SRP>");
+    else if (kw)
+        snprintf(body, sizeof(body),
+                 "<SRP><KWH><RES a=\"alw\" uid=\"%d\" f=\"Local\" l=\"%d\" rpf=\"N\"/></KWH></SRP>", id,
+                 id);
+    else
+        snprintf(body, sizeof(body),
+                 "<SRP><RP><RES a=\"alw\" uid=\"%d\" did=\"1\" csy=\"1\" ut=\"1\" f=\"Local\" "
+                 "l=\"%d\"><APP aid=\"%s\" v=\"%d\"/></RES></RP></SRP>",
+                 id, id, strstr(xml, "<APP aid=\"AR\"") ? "AR" : "MF",
+                 strstr(xml, "<APP aid=\"AR\"") ? 2 : 5);
+    return 200;
+}
+
+static int math_save(int slot, client_t *c, const char *xml)
+{
+    char payload[1200], *v[21];
+    if (!attr(xml, "sd", payload, sizeof(payload)))
+        return 400;
+    char *p = payload;
+    int n = 0;
+    while (n < 21) {
+        v[n++] = p;
+        p = strchr(p, '$');
+        if (!p)
+            break;
+        *p++ = 0;
+    }
+    bool start = n == 20 && EQ(v[0], "Y");
+    if (p || (!start && (n != 21 || !EQ(v[0], "N"))))
+        return 400;
+    int off = !start;
+    if (!*c->token || !EQ(v[2 + off], c->token) || number(v[3 + off]) != c->student ||
+        !EQ(v[4 + off], "1") || number(v[5 + off]) != c->student || number(v[6 + off]) != c->level ||
+        !(EQ(v[n - 1], "P") || EQ(v[n - 1], "T")))
+        return 401;
+    if (start) {
+        c->started = true;
+        c->work = v[n - 1][0];
+    } else if (!c->started || c->work != v[n - 1][0])
+        return 400;
+    else if (!c->submitted) {
+        int correct = 0, elapsed = 0;
+        if (!EQ(v[11], "4") || !EQ(v[16], "4") || strlen(v[9]) != 7)
+            return 400;
+        char *times = v[10];
+        for (int i = 0; i < 4; i++) {
+            char flag = v[9][i * 2];
+            if ((flag != '0' && flag != '1') || (i < 3 && v[9][i * 2 + 1] != '_'))
+                return 400;
+            correct += flag == '1';
+            char *sep = strchr(times, '_');
+            if ((i < 3) != !!sep)
+                return 400;
+            if (sep)
+                *sep = 0;
+            int ms = number(times);
+            if (ms < 0 || ms > 9999999)
+                return 400;
+            elapsed += ms;
+            if (sep) {
+                *sep = '_';
+                times = sep + 1;
+            }
+        }
+        cJSON *r = cJSON_CreateObject();
+        cJSON_AddStringToObject(r, "work", v[20]);
+        cJSON_AddNumberToObject(r, "level", c->level);
+        cJSON_AddNumberToObject(r, "goal", number(v[17]));
+        cJSON_AddNumberToObject(r, "correct", correct);
+        cJSON_AddNumberToObject(r, "total", 4);
+        cJSON_AddNumberToObject(r, "ms", elapsed);
+        cJSON_AddStringToObject(r, "flags", v[9]);
+        cJSON_AddStringToObject(r, "times", v[10]);
+        cJSON_AddStringToObject(r, "answers", v[15]);
+        if (!record(r, slot, "math", c->student))
+            return 503;
+        c->submitted = true;
+    }
+    strcpy(body, MF("wh=\"Saved locally\""));
+    return 200;
+}
+
+static int math_request(int slot, client_t *c, const char *xml, const char *op)
+{
+    int id = c->student;
+    if (EQ(op, "lk") && strstr(xml, "cmd=\"u\"")) {
+        c->student = 0;
+        strcpy(body, MF(""));
+        return 200;
+    }
+    if (!id || c->mode == 2 || !cfg.students[id - 1].enabled)
+        return 401;
+    c->mode = 1;
+    if (EQ(op, "ssd"))
+        return math_save(slot, c, xml);
+    if (value(xml, "uid") != id)
+        return 401;
+    if (EQ(op, "lk"))
+        strcpy(body, MF(""));
+    else if (EQ(op, "scl"))
+        snprintf(body, sizeof(body),
+                 "<SRP><MRT><RES a=\"alw\" ca=\"1\"><C cid=\"1\" sid=\"%d\" d=\"Home\" "
+                 "t=\"Home\"/></RES></MRT></SRP>",
+                 id);
+    else if (value(xml, "sid") != id || value(xml, "cid") != 1)
+        return 401;
+    else if (EQ(op, "pml") || EQ(op, "gpll") || EQ(op, "grtw"))
+        strcpy(body, MF("lvl=\"\""));
+    else if (EQ(op, "ptd")) {
+        c->level = cfg.students[id - 1].level;
+        c->started = false;
+        c->submitted = false;
+        snprintf(c->token, sizeof(c->token), "%08lx%08lx", (unsigned long)esp_random(),
+                 (unsigned long)esp_random());
+        snprintf(body, sizeof(body),
+                 MF("sess=\"%s\" ftu=\"N\" sw=\"1\" dop=\"N\" try=\"1\" cg=\"%d\" lid=\"%d\" lc=\"%d\" "
+                    "ld=\"Addition\" ls=\"1\" w=\"P\" nc=\"0\" ng=\"4\" sec=\"90\" sg=\"90\" mas=\"N\" "
+                    "pp=\"N\" mpp=\"N\" pf=\"1\" ai=\"1\" "
+                    "sto=\"300\" ito=\"60\" top=\"0\" k1=\"1\" k2=\"2\" k3=\"3\" tg=\"1\" tg1=\"90\" "
+                    "tg2=\"80\" tg3=\"70\" tg4=\"60\" tg5=\"50\""),
+                 c->token, cfg.students[id - 1].goal, c->level, c->level);
+    } else if (EQ(op, "gsd") && *c->token && value(xml, "lid") == c->level) {
+        static const int sums[][2] = {{1, 2}, {2, 3}, {3, 4}, {5, 3}, {6, 5}, {8, 4}, {7, 8}, {9, 7}};
+        int used = snprintf(body, sizeof(body),
+                            "<SRP><MRT><RES a=\"alw\" lid=\"%d\" ti=\"4\"><ITEMS ti=\"4\">", c->level);
+        for (int i = 0; i < 4; i++) {
+            int j = (c->level - 1) * 4 + i, a = sums[j][0], b = sums[j][1], s = a + b,
+                k = "2132"[i] - '0';
+            used += snprintf(body + used, sizeof(body) - used,
+                             "<Q i=\"%d\" op1=\"%d\" op=\"+\" op2=\"%d\" ans=\"%d\" ck=\"%d\" d1=\"%d\" "
+                             "d2=\"%d\" d3=\"%d\" con=\"0\" if=\"1\" it=\"3\"/>",
+                             i + 1, a, b, s, k, k == 1 ? s : s - 1,
+                             k == 1   ? s - 1
+                             : k == 2 ? s
+                                      : s + 1,
+                             k == 3 ? s : s + 1);
+        }
+        strcat(body, "</ITEMS></RES></MRT></SRP>");
+    } else
+        return 501;
+    return 200;
+}
+
+#define TITLE                                                                                           \
+    "qn=\"1\" ln=\"1\" ti=\"The Red Door\" au=\"NeoLab\" qt=\"RP\" il=\"LG\" bl=\"1\" abl=\"1\" "       \
+    "abll=\"1\" pp=\"1\""
+static int reader(int slot, client_t *c, const char *xml, const char *op)
+{
+    int id = c->student;
+    if (!id || !cfg.students[id - 1].enabled || c->mode == 1)
+        return 401;
+    c->mode = 2;
+    if (EQ(op, "hs"))
+        strcpy(body, XML("natl=\"10\""));
+    else if (EQ(op, "scl") && value(xml, "uid") == id)
+        snprintf(body, sizeof(body),
+                 "<SRP><ART><RES a=\"alw\" ca=\"1\" sid=\"%d\" c=\"1\" qt=\"RP\" uq=\"N\" twi=\"I\"><C "
+                 "cid=\"1\" sid=\"%d\" a=\"alw\" d=\"Home\" t=\"Local\"/></RES></ART></SRP>",
+                 id, id);
+    else if (EQ(op, "qt"))
+        snprintf(body, sizeof(body), XML("c=\"1\" qt=\"RP\" sid=\"%d\" twi=\"I\""), id);
+    else if (EQ(op, "iq")) {
+        c->quiz = 0;
+        if (value(xml, "qn") != 1)
+            strcpy(body, "<SRP><ART><RES a=\"qnf\"/></ART></SRP>");
+        else if (!strstr(xml, " ln=\"") || strstr(xml, " ln=\"\""))
+            strcpy(body, "<SRP><ART><RES a=\"alw\" c=\"1\"><Q " TITLE "/></RES></ART></SRP>");
+        else
+            strcpy(body, "<SRP><ART><RES a=\"cfm\" " TITLE
+                         " twi=\"I\" bv=\"1\" ssi=\"1\" mq=\"N\" ma=\"N\" vrp=\"N\" st=\"N\" mp=\"50\" "
+                         "al=\"N\"/></ART></SRP>");
+    } else if (EQ(op, "fq") && value(xml, "ssi") == 1) {
+        if (!c->quiz) {
+            c->quiz = 10000000 + esp_random() % 90000000;
+            memset(c->answers, 0, sizeof(c->answers));
+            c->submitted = false;
+        }
+        snprintf(body, sizeof(body),
+                 "<SRP><ART><RES a=\"alw\" spid=\"%d\" qt=\"RP\" sro=\"N\" mp=\"50\" bv=\"1\" "
+                 "ssi=\"1\"><Q nq=\"3\" fq=\"1\">"
+                 "<QA n=\"1\"><q>What color was the door?</q><a l=\"A\">Red</a><a l=\"B\">Blue</a><a "
+                 "l=\"C\">Green</a><a l=\"D\">White</a></QA>"
+                 "<QA n=\"2\"><q>Where was the door?</q><a l=\"A\">In a shop</a><a l=\"B\">In a "
+                 "garden</a><a l=\"C\">In a school</a><a l=\"D\">In a cave</a></QA>"
+                 "<QA n=\"3\"><q>When did it appear?</q><a l=\"A\">At noon</a><a l=\"B\">After "
+                 "lunch</a><a l=\"C\">Overnight</a><a l=\"D\">At sunrise</a></QA>"
+                 "</Q></RES></ART></SRP>",
+                 c->quiz);
+    } else if (!c->quiz || value(xml, "spid") != c->quiz)
+        return 401;
+    else if (EQ(op, "sr")) {
+        char a[4];
+        int i = value(xml, "fq");
+        if (i < 1 || i > 3 || !attr(xml, "ans", a, sizeof(a)) || !*a || strlen(a) + i > 4 ||
+            strspn(a, "ABCD") != strlen(a) || c->submitted)
+            return 400;
+        memcpy(c->answers + i - 1, a, strlen(a));
+        snprintf(body, sizeof(body), XML("fq=\"%d\""), (int)strlen(c->answers) + 1);
+    } else if (EQ(op, "sq")) {
+        if (strlen(c->answers) != 3)
+            return 400;
+        int right = 0;
+        for (int i = 0; i < 3; i++)
+            right += c->answers[i] == 'A' + i;
+        if (!c->submitted) {
+            cJSON *r = cJSON_CreateObject();
+            cJSON_AddNumberToObject(r, "correct", right);
+            cJSON_AddNumberToObject(r, "total", 3);
+            cJSON_AddStringToObject(r, "answers", c->answers);
+            cJSON_AddStringToObject(r, "quiz", "The Red Door");
+            if (!record(r, slot, "reading", id))
+                return 503;
+            c->submitted = true;
+        }
+        snprintf(body, sizeof(body),
+                 XML("nc=\"%d\" pc=\"%d\" pcp=\"50\" p=\"%c\" pe=\"%d\" tps=\"1\" tpe=\"%d\""), right,
+                 (right * 100 + 1) / 3, right >= 2 ? 't' : 'f', right >= 2, right >= 2);
+    } else if (EQ(op, "dq")) {
+        c->quiz = 0;
+        strcpy(body, XML(""));
+    } else
+        return 501;
+    return 200;
+}
+
+static int typing(int slot, const uint8_t *p, size_t n)
+{
+    if (n != 826)
+        return 400;
+    char alias[52] = {0};
+    memcpy(alias, p + 96, 51);
+    size_t end = strlen(alias);
+    while (end && alias[end - 1] == ' ')
+        alias[--end] = 0;
+    int id = find_login(alias + strspn(alias, " "));
+    if (!id)
+        return 401;
+    int count = p[781] == 32 ? 0 : p[781];
+    if (count > 22)
+        return 400;
+    cJSON *r = cJSON_CreateObject();
+    cJSON *rows = cJSON_AddArrayToObject(r, "lessons");
+    for (int i = 0; i < count; i++) {
+        int idx = p[782 + i] == 32 ? 0 : p[782 + i];
+        if (idx > 21) {
+            cJSON_Delete(r);
+            return 400;
+        }
+        if (idx == 21)
+            continue;
+        const uint8_t *v = p + 255 + 25 * idx;
+        cJSON *row = cJSON_CreateObject();
+        char flags[7] = {0};
+        for (int j = 0; j < 6; j++)
+            flags[j] = v[j + 2] == 1 ? '1' : '0';
+        cJSON_AddStringToObject(row, "practice", flags);
+        cJSON_AddNumberToObject(row, "lesson", idx + 1);
+        cJSON_AddNumberToObject(row, "wpm", v[21]);
+        cJSON_AddNumberToObject(row, "errors", v[22]);
+        cJSON_AddNumberToObject(row, "target", v[23]);
+        cJSON_AddNumberToObject(row, "limit", v[24]);
+        cJSON_AddItemToArray(rows, row);
+    }
+    if (!record(r, slot, "typing", id))
+        return 503;
+    strcpy(body, "<SRP aid=\"kw\"><KWH v=\"2\" op=\"synch\"><RES a=\"alw\"/></KWH></SRP>");
+    return 200;
+}
+
+static int poll(int slot, const char *input)
+{
+    if (*input) {
+        int id = 0;
+        char answer = 0;
+        int end = 0;
+        if (sscanf(input, "{act\\i %d{app\\i 42}{r\\i 1\\q 1\\ %c}}%n", &id, &answer, &end) != 2 ||
+            !end || input[end] || id != cfg.poll || (answer != 'a' && answer != 'b'))
+            return 400;
+        if (!votes[slot]) {
+            cJSON *r = cJSON_CreateObject();
+            cJSON_AddNumberToObject(r, "poll", cfg.poll);
+            cJSON_AddStringToObject(r, "prompt", cfg.prompt);
+            cJSON_AddStringToObject(r, "answer", answer == 'a' ? "A" : "B");
+            votes[slot] = answer == 'a' ? 1 : 2;
+            if (!record(r, slot, "vote", 0)) {
+                votes[slot] = 0;
+                return 503;
+            }
+        }
+    }
+    snprintf(body, sizeof(body), "{act\\i %d{app\\i 42}{t\\ Poll}{r\\i 1{p\\ %s}{q\\i 1\\n 1\\t %s}}}",
+             cfg.poll, votes[slot] ? "Vote saved" : cfg.prompt, votes[slot] ? "nr" : "b");
+    return 200;
+}
+
+static int files(int slot, client_t *c, const char *route, int hs, int ri, const char *input, size_t n)
+{
+    if (EQ(route, "/receivefile") && !n) {
+        if (hs < 0) {
+            strcpy(body, "{act\\i 42{app\\i 42}{t\\ Open From}{r\\i 42{q \\t ls");
+            int total = 0;
+            for (int i = 0; i < MAX_FILES; i++)
+                if (cfg.files[i].published) {
+                    char item[60];
+                    snprintf(item, sizeof(item), "{it\\i %d{nm\\ %s}}", i + 1, cfg.files[i].title);
+                    strcat(body, item);
+                    total++;
+                }
+            if (!total) {
+                body[0] = 0;
+                return 404;
+            }
+            strcat(body, "}}}");
+            return 300;
+        }
+        if (hs < 1 || hs > MAX_FILES || !cfg.files[hs - 1].published)
+            return 404;
+        strcpy(body, "{nf{bd\\ ");
+        char *p = body + strlen(body);
+        for (const char *s = cfg.files[hs - 1].text; *s; s++) {
+            if (strchr("{}\\", *s))
+                *p++ = '\\';
+            *p++ = *s;
+        }
+        strcpy(p, "}}");
+        return 1200;
+    }
+    if (!EQ(route, "/sendfile"))
+        return 501;
+    if (!n && hs < 0) {
+        strcpy(body, "{act\\i 42{app\\i 42}{t\\ Send To}{r\\i 42{q \\t ls{it\\i 1{nm\\ Inbox}}}}}");
+        return 300;
+    }
+    if (!n && hs == 1) {
+        c->offered = true;
+        strcpy(body, "{nf\\i 1{nm\\ File}}");
+        return 307;
+    }
+    const char *start = "{nf\\i 1{nm\\ File}{bd\\ ";
+    if (n < strlen(start) + 2 || memcmp(input, start, strlen(start)) || memcmp(input + n - 2, "}}", 2))
+        return 400;
+    uint32_t crc = esp_crc32_le(0, (const uint8_t *)input, n);
+    if (!c->offered)
+        return c->file_ri == ri && c->last_file == crc ? 200 : 400;
+    char *text = malloc(n * 2 + 1);
+    if (!text)
+        return 503;
+    char *p = text;
+    for (size_t i = strlen(start); i < n - 2; i++) {
+        if (input[i] == '\\') {
+            if (++i >= n - 2 || !strchr("{}\\", input[i])) {
+                free(text);
+                return 400;
+            }
+        } else if (input[i] == '{' || input[i] == '}') {
+            free(text);
+            return 400;
+        }
+        uint8_t v = input[i];
+        if (v >= 128) {
+            *p++ = 0xc0 | (v >> 6);
+            *p++ = 0x80 | (v & 63);
+        } else
+            *p++ = v;
+    }
+    *p = 0;
+    cJSON *r = cJSON_CreateObject();
+    bool good = cJSON_AddStringToObject(r, "text", text) != NULL;
+    free(text);
+    if (!good) {
+        cJSON_Delete(r);
+        return 503;
+    }
+    if (!record(r, slot, "inbox", 0))
+        return 503;
+    c->offered = false;
+    c->last_file = crc;
+    c->file_ri = ri;
+    return 200;
+}
+
+static int process(int slot, client_t *c, const char *route, int hs, int ri, char *p, int n)
+{
+    if (c->service == 67 && EQ(route, "/sendfile"))
+        return typing(slot, (uint8_t *)p, n);
+    if (memchr(p, 0, n))
+        return 400;
+    if (c->service == 1 && (EQ(route, "/asdev") || EQ(route, "/setua")))
+        return 200;
+    if (c->service == 70)
+        return files(slot, c, route, hs, ri, p, n);
+    if (c->service == 64 && EQ(route, "/act"))
+        return poll(slot, p);
+    if (c->service == 67 && EQ(route, "/auth") && strstr(p, "<KWH "))
+        return login(c, p, true);
+    if (c->service != 65 || !EQ(route, "/rpss"))
+        return 501;
+    char op[12];
+    if (strncmp(p, "<SRQ ", 5) || !attr(p, "op", op, sizeof(op)) || strstr(p, "<!"))
+        return 400;
+    if (EQ(op, "lg") && strstr(p, "<OLM "))
+        return login(c, p, false);
+    if (strstr(p, "<ART "))
+        return reader(slot, c, p, op);
+    if (strstr(p, "<MRT "))
+        return math_request(slot, c, p, op);
+    return 501;
+}
+
+static int header(const char *msg, const char *prefix)
+{
+    const char *p = strstr(msg, prefix);
+    if (!p)
+        return -1;
+    p += strlen(prefix);
+    size_t len = strspn(p, "0123456789");
+    if (!len || len > 6 || (p[len] && p[len] != '\r'))
+        return -1;
+    return atoi(p);
+}
+
+static void dispatch(int slot, client_t *c)
+{
+    char *msg = c->data;
+    char *sep = strstr(msg, "\r\n\r\n");
+    if (!sep || sep - msg > 1024 || strncmp(msg, "SDTP/1.0 /", 10))
+        return;
+    *sep = 0;
+    char route[42] = {0};
+    if (sscanf(msg + 9, "%41[/a-zA-Z0-9_-]", route) != 1)
+        return;
+    int ri = header(msg, "\r\nri:"), hs = header(msg, "\r\nhs:"), n = header(msg, "\r\ncl:");
+    if (ri < 0 || ri > 65535 || n < 0 || n != c->length - (sep + 4 - msg))
+        return;
+    body[0] = 0;
+    int code = process(slot, c, route, hs, ri, sep + 4, n);
+    diagnostics(slot, route, code);
+    if (code >= 400 && code != 1200)
+        body[0] = 0;
+    int len = snprintf(wire, sizeof(wire), "SDTP/1.0 %d\r\nri:%d\r\ncl:%u\r\n\r\n%s", code, ri,
+                       (unsigned)strlen(body), body);
+    if (len > 0 && len <= MAX_REPLY)
+        reply_data(slot, c->service, c->transfer, wire, len);
+}
+
+void receive_data(int slot, const uint8_t *data, size_t n)
+{
+    if (n <= 8 || n > 102 || data[0] != 0x18 || data[2] > 3)
+        return;
+    uint8_t sum = 0;
+    for (int i = 0; i < 8; i++)
+        if (i != 3)
+            sum += data[i];
+    if (sum != data[3])
+        return;
+    unsigned pos = data[5] | data[6] << 8 | data[7] << 16;
+    size_t bytes = n - 8;
+    if (pos % CHUNK || pos + bytes > 16384 || ((pos == 0) != !!(data[2] & 2)) ||
+        (!(data[2] & 1) && bytes != CHUNK))
+        return;
+    int64_t now = esp_timer_get_time();
+    for (int i = 0; i < 16; i++)
+        if (clients[i].data && now - clients[i].updated > 15000000) {
+            free(clients[i].data);
+            clients[i].data = NULL;
+            clients[i].length = 0;
+        }
+    client_t *c = &clients[slot];
+    if (!pos) {
+        free(c->data);
+        c->data = NULL;
+        c->length = 0;
+        c->transfer = data[4];
+        c->service = data[1];
+    }
+    if (c->transfer != data[4] || c->service != data[1] || pos != c->length)
+        return;
+    if (esp_get_free_heap_size() < 32768 + bytes)
+        return;
+    char *buf = realloc(c->data, pos + bytes + 1);
+    if (!buf)
+        return;
+    c->data = buf;
+    c->updated = now;
+    memcpy(buf + pos, data + 8, bytes);
+    c->length = pos + bytes;
+    buf[c->length] = 0;
+    if (data[2] & 1) {
+        dispatch(slot, c);
+        free(c->data);
+        c->data = NULL;
+        c->length = 0;
+    }
+}

@@ -1,208 +1,131 @@
 # NeoLab
 
-NeoLab receives AlphaWord documents from a stock NEO 2 over its built-in radio.
-An ESP32-C6 handles the radio and a Windows process answers requests and saves
-documents locally. Leave the C6 plugged into the PC while using the receiver.
-The NEO needs no cable.
+Run a small classroom on an 8 MB ESP32-C6. A stock AlphaSmart NEO 2 joins
+the receiver over its built-in radio. A parent or teacher joins the C6's
+private Wi-Fi to manage files, students and results. Once configured, the
+board needs only USB power. The page uses no internet services.
 
-## Use the receiver on this PC
+## Start a site
 
-Open PowerShell in this repository. The C6 already has the receiver firmware.
-Start the host in one window and keep it open during transfers.
+1. Use an ESP32-C6 with 8 MB of flash, native USB Serial/JTAG and ESP-IDF
+   5.5.5. Flashing replaces the program and partition layout. Check the board
+   and port and back up anything you need first. Begin with a blank board.
+2. In an activated ESP-IDF terminal, run the commands below from the project
+   root. Substitute the board's serial port. The project uses components
+   included with ESP-IDF. The USB setup tool needs Python 3.11 with pyserial.
+3. Join the Wi-Fi printed by the last command. Accept the phone's prompt to
+   stay connected without internet. Open [the dashboard](http://192.168.4.1/)
+   in a browser. Use HTTP. The randomly generated password stays on the
+   receiver. USB access can retrieve it again.
+4. In **Receiver**, set the classroom name and the NEO network name.
+   Select **Pair a NEO**. During the next 45 seconds, use applets → Control
+   Panel → Search for Networks on one NEO and choose the network. Refresh
+   the dashboard to check the device number. Repeat for each NEO. Pair one
+   at a time and keep other NEOs idle.
+5. Open **Students**. Give each student a short alias, a disposable PIN,
+   an addition level and a time goal. The initial accounts are `test1`,
+   `test2` and `test3`, all with PIN `1234`. Change or pause them when
+   finished testing.
 
-```powershell
-.\tools\neo.ps1 devices
-.\tools\neo.ps1 serve --port COM3 --peer local/peer.txt
+```sh
+idf.py -C appliance set-target esp32c6
+idf.py -C appliance -p COM3 build flash
+python -m host.board access --port COM3
 ```
 
-The default network is NeoLab on channel 20. The host stops after one hour
-or when you press Ctrl+C. The C6 stops advertising within 15 seconds of losing
-contact. The roster in `local/peer.txt` holds up to 16 NEO addresses.
-Keep this file private. Enrollment filters association requests. Short addresses
-can be imitated and the radio traffic is unencrypted. Use disposable text and
-test accounts only.
-
-On the NEO, open applets, Control Panel, Search for Networks. Choose NeoLab.
-If already connected, go straight to AlphaWord. Open a numbered file and
-press **Cmd+Send**. Confirm NeoLab. Wait for **Finished copying to Inbox**.
-Press Enter. You can read the inbox from a second PowerShell window.
+On Windows with the default Espressif installation, these wrappers run the
+same build and setup. To change installations, set `IDF_PATH`,
+`IDF_TOOLS_PATH` and `NEOLAB_PYTHON` as needed.
 
 ```powershell
-.\tools\neo.ps1 inbox list
-.\tools\neo.ps1 inbox export 3
+.\tools\idf.ps1 appliance -p COM3 build flash
+.\tools\neo.ps1 board access --port COM3
 ```
 
-Replace 3 with the document ID. The `slot` field identifies the sending NEO
-by roster line. It is null when the device is missing from the roster.
-The SQLite database in `local/inbox.sqlite`
-holds the original message, file bytes, name, source hash, UTC time and SHA-256.
-Exports in `local/exports` use the ID and hash as filenames. The .bin file holds
-the exact text bytes. The .txt file uses the NeoTools US map and UTF-8 with LF
-line breaks. Export refuses to overwrite a changed file. Keep backups of
-`local` with the host stopped. Git ignores this directory.
+Existing USB-host users can copy their enrolled roster over USB with
+`python -m host.board pair --port COM3 --peer local/peer.txt`. This appends
+new addresses in order and skips known devices. The PC's earlier databases
+remain on the PC. They are separate from the board's records.
 
-## Choose a file to open
+If the page will not open, confirm that the phone stayed on the C6's Wi-Fi.
+With the board connected by USB, run `python -m host.board check --port COM3`.
+This checks the board's HTTP server over its own network stack and counts
+associated Wi-Fi clients. It does not test a phone's connection.
 
-Restart the host with one `--offer-file` per document. For example, the
-repository includes two short writing prompts.
+## Use the classroom
 
-```powershell
-.\tools\neo.ps1 serve --port COM3 --peer local/peer.txt --offer-file examples/Journal.txt --offer-file examples/Story.txt
+| Dashboard | What to do |
+| --- | --- |
+| Files | Write or edit up to eight short texts. Publish the ones students can open. Each title allows 16 printable ASCII characters and each text allows 1,200. Use an empty AlphaWord slot and press Cmd+O. A single published text opens immediately. |
+| Inbox | Press Cmd+Send in AlphaWord. Wait for completion, then refresh the page to read the copy or save it as text or original bytes. |
+| Students | Set MathFacts in a Flash RP to addition level 1 (sums up to 8) or 2 (up to 16) and 5 to 300 seconds. Assignments apply to the next session. Sign in and choose the current level, then Practice or Test. |
+| Progress | Filter by student to see completed four-question MathFacts sessions, individual answer times, reading scores and KeyWords typing reports. |
+| Classroom | Start an A/B poll and open Responder on each device. Each device gets one vote. For Accelerated Reader, read Story first, then select Reading Practice quiz 1, The Red Door. This original quiz has three questions and a 50% pass mark. |
+| Receiver | View roster entries, recent radio activity and available record space. Use Refresh after a transfer. |
+
+In KeyWords Wireless choose **Add a student** and enter a local alias and
+PIN. Use a test student for the pre-test. The teacher upload sends every
+student on that NEO. Leave it alone if the NEO contains other people's data.
+
+Beamer uses infrared directly between two NEOs. Point the back ports at each
+other within three feet. In AlphaWord press Ctrl+Send on the sender and
+Ctrl+B in an empty slot on the receiver. Cancel any overwrite prompt. Use
+Cmd+Send on the receiving NEO to put a copy in NeoLab's inbox. See the
+[manufacturer's guide](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=61).
+
+## Take the records to a computer
+
+Use **Export site** in the browser or connect the C6 by USB and run the
+first command. The JSON includes classroom settings, aliases, assignments,
+published and draft texts, inbox documents, votes and recorded results.
+It excludes Wi-Fi credentials, PINs and radio addresses. The second command
+extracts files and a CSV into a new directory with standard Python.
+
+```sh
+python -m host.board export --port COM3 --out local/exports/classroom.json
+python -m host.archive local/exports/classroom.json local/exports/classroom
 ```
 
-Choose an empty AlphaWord slot first, then press **Cmd+O**. Pick the document
-by name. With one file the NEO opens it automatically. Cancel if asked to
-overwrite anything. With no files offered, the host declines open requests.
+The export is a portable data copy. It does not reflash or restore a board.
+Use a fresh destination for each export. Keep the original bytes for special
+AlphaWord characters. The dashboard text view is intended for basic ASCII.
+The receiver numbers records in order. Opening the dashboard sets its clock.
+Before that first visit after a power loss, records show their entry numbers.
+USB users can run `python -m host.board clock --port COM3` to set the clock.
 
-Offer up to eight plain text files. Use unique names within the first 16
-characters before the extension. Each file can have up to 1,200 printable
-ASCII characters including line breaks. The host reads the files at startup.
-Restart it to pick up edits. Paths are relative to the repository unless
-you give a full path.
+## Operating limits
 
-## Local MathFacts
+- Keep the Wi-Fi password private. Anyone on this access point can manage
+  the site. The page uses local HTTP. Anyone with physical access to USB
+  can retrieve the password and export the records. The NEO radio uses its
+  unencrypted mode. Use aliases, disposable PINs and non-sensitive texts.
+  Never enter school credentials. There is no connection to Renaissance Place.
+- The roster supports 16 devices. Two physical NEOs have been tested. Radio
+  traffic shares the chip with Wi-Fi. If a request times out, move the NEO
+  closer and retry. Avoid exporting large histories during an exercise.
+- Settings and records have separate flash partitions. Routine application
+  updates preserve both with this layout. Never run erase-flash on a site
+  you need. At the storage limit the receiver rejects new records. Export
+  regularly. The board does not silently delete old work.
+- The receiver implements the classroom workflows above. It does not include
+  commercial quiz libraries, printing, an infrared transceiver or every
+  teacher option. NEO firmware stays unchanged.
 
-Use **MathFacts in a Flash RP** with NeoLab. The three local usernames are
-`test1`, `test2` and `test3`. Each uses the dummy password `1234`. Never
-enter a school login. This host has no connection to Renaissance Place.
-Keep the PC account and local database private. Anyone with access to
-this Windows profile can read the results.
+## Development
 
-Choose the current level and start practice or a test. Finish the four
-problems and wait for scoring. If a radio timeout offers Retry, use it
-before leaving the exercise. Start a new login after a host restart if
-the NEO cannot resume. A saved start alone does not count as a score.
+Run `python -m unittest discover -s tests`. To check the dashboard without a
+board, run `python tests/dashboard.py chrome` with Chrome on your PATH or
+replace `chrome` with the path to its executable. This test uses a temporary
+profile and synthetic records.
 
-Use the parent commands in a second window. Assignments apply on the next
-current-level request. Level 1 covers sums up to 8 and level 2 has sums
-over 10. Select Practice or Test on the NEO. The default goal is 90 seconds.
-The optional `--goal` accepts 5 to 300 seconds. Omit it to keep the existing
-goal. The report shows P for practice and T for test. Elapsed time and goal
-are in seconds. Use `--details` to see answers and item times in milliseconds.
+The [bench log](docs/lab-log.md)
+records physical tests. See [protocol notes](docs/protocol.md),
+[reference versions](docs/evidence.md) and [project status](PLAN.md).
+The [optional PC receiver](docs/usb-host.md) uses a separate firmware image
+and SQLite databases for debugging. Never run the PC receiver against the
+standalone firmware.
 
-```powershell
-.\tools\neo.ps1 math assign --student test1 --level 1
-.\tools\neo.ps1 math assign --student test2 --level 1 --goal 90
-.\tools\neo.ps1 math results --student test1 --details
-.\tools\neo.ps1 math results --student test2 --format csv
-```
-
-The reports read `local/math.sqlite`. Use PowerShell's `Out-File` with
-`-Encoding utf8 -NoClobber` to save JSON or CSV under `local`. Incomplete
-or invalid rows have no score. Only completed rows count.
-
-## Classroom applets
-
-Keep using the local test accounts above. The host stores polls and reading
-results in `local/classroom.sqlite`. The radio remains unencrypted. Use only
-disposable student records.
-
-### Responder 1.2
-
-Use Responder to ask everyone a question at the same time. Start a host with
-a new poll number and a prompt that includes both choices.
-
-```powershell
-.\tools\neo.ps1 serve --port COM3 --peer local/peer.txt --poll-id 43 --prompt "Where did the door appear? A Garden, B Shop"
-```
-
-Open Responder, choose NeoLab, then press A or B and Enter. In a second
-window run `.\tools\neo.ps1 classroom votes`. The first answer counts once
-per device and poll. Reusing a number resumes that poll. Choose a fresh
-number between 1 and 9999 for a new question. Use up to 60 printable ASCII
-characters without braces or backslashes. The default poll is 42, Blue or
-Green. This host supports a single A/B question per run.
-
-### Accelerated Reader 1.2
-
-Read the short prompt in [Story](examples/Story.txt). Sign in with a local
-test account. Choose Reading Practice and look up quiz 1, **The Red Door**.
-The host offers three original questions about the story. The answer key
-is red, garden, overnight. The quiz is local and uses no commercial quiz bank.
-Run `.\tools\neo.ps1 classroom reading` to list completed quizzes. Leaving
-mid-quiz or restarting the host discards unfinished answers.
-
-### KeyWords Wireless 4.0
-
-KeyWords teaches typing. On a NEO with no existing student work, choose
-**Add a student**, select NeoLab and use `test1` with `1234`. Select Local 1
-to start a lesson. The student stays on the NEO. After a test, let the
-NEO finish sending before leaving the applet. The report command is
-`.\tools\neo.ps1 classroom typing`. It lists the latest speed, errors,
-targets and six practice flags per device, student and lesson. The tested
-pre-test appeared as lesson 17. The receiver reads the 826-byte record in
-memory and stores only the local student ID and lesson data.
-
-The teacher command for sending data sends **all** students. Use it only
-on a NEO that contains disposable students. Never use school credentials.
-See [adding students](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=109)
-and [sending results](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=121).
-
-### Beamer 1.01
-
-Beamer transfers text directly between the two NEOs over infrared. The
-stock C6 board has no IrDA transceiver. The receiver can still collect a
-copy using Cmd+Send after the beam.
-
-1. Aim the rear infrared ports at each other within three feet.
-2. In AlphaWord, open disposable text on the sender and an empty file on
-   the other NEO. Save any clipboard contents you need before receiving.
-3. Press **Ctrl+Send** on the sender and **Ctrl+B** on the other NEO.
-   Press Esc if prompted to overwrite work or clipboard data.
-
-See the manufacturer's [AlphaWord commands](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=61)
-and [Beamer notes](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=172).
-
-## Rebuild and test
-
-The wrappers use the installed ESP-IDF 5.5.5 at `C:\Espressif` and its Python
-3.11 environment with pyserial. Check the paths in both scripts for another
-installation. For UTF-8 export, place the [pinned NeoTools checkout](docs/evidence.md)
-in `references/neotools`. The host and firmware need no vendor binaries,
-network service or additional Python packages. The analysis tools are optional.
-
-```powershell
-& C:\Espressif\python_env\idf5.5_py3.11_env\Scripts\python.exe -m unittest discover -s tests
-.\tools\idf.ps1 build
-```
-
-Only if replacing the C6 firmware, stop the host and verify the port belongs
-to the intended C6 before running `.\tools\idf.ps1 -p COM3 flash`. Flashing
-replaces the application. Leave the NEO firmware alone.
-
-## Add another NEO
-
-Keep the roster in order. Each line assigns a radio address from 1 to 16.
-The address identifies a device. A child can use the same account on either
-NEO. The host keeps separate sessions and reply queues for each device.
-
-Stop the running host. Leave all but the new NEO idle and start a short
-discovery window. Use a fresh directory for each attempt.
-
-```powershell
-.\tools\neo.ps1 serve --port COM3 --out local/enroll3 --seconds 45
-```
-
-On the new NEO, choose Control Panel, Search for Networks, then NeoLab.
-The connection times out because the C6 only advertises during this step.
-Once the window closes, run the following commands.
-
-```powershell
-.\tools\neo.ps1 enroll local/enroll3/events.jsonl
-.\tools\neo.ps1 serve --port COM3 --peer local/peer.txt
-```
-
-The first command adds one new device and refuses ambiguous captures.
-Check the reported device number, then select NeoLab again on the new NEO.
-Repeat with another directory for the next device. To offer files at the
-same time, add the `--offer-file` options shown above.
-
-## Inspect a capture
-
-For passive capture, use `.\tools\neo.ps1 sniff --port COM3 --channel 20 --seconds 60`.
-Add `--dwell 31` to cycle channels 11 through 25. Replay the saved MAC commands
-with `.\tools\neo.ps1 replay local/enroll/frames.pcap`. Application data stays
-out of the PCAP. Run logs can still identify devices. Keep them private.
-
-See the [status](PLAN.md), [bench log](docs/lab-log.md) and
-[protocol notes](docs/protocol.md) for hardware evidence and test limits.
+Keep personal data under the ignored `local/` directory. Never commit exports,
+access notes, roster files, firmware extracts, generated configurations or
+capture logs. No vendor executables or applet images are needed to build
+or run the standalone firmware.

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NeoLab · Classroom</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6f0;color:#183930;font:15px/1.5 system-ui,sans-serif}
+header{background:#123c34;color:white}header>div,main,nav{width:min(1100px,92%);margin:auto}
+header>div,.row,nav,.actions{display:flex;align-items:center;gap:12px}.row,header>div{justify-content:space-between;flex-wrap:wrap}
+header>div{padding:20px 0}.brand{font-weight:750;letter-spacing:-1px;font-size:25px;display:flex;align-items:center;gap:12px}
+.brand svg{color:#ede791}header small{color:#aecfc3;font-size:14px;letter-spacing:0;font-weight:500;padding:0 12px;border-left:1px solid #52796b}
+nav{overflow:auto;gap:26px}nav button{color:#c6dfd6;background:none;border-radius:0;border-bottom:3px solid transparent;padding:12px 0}
+nav button.active{border-color:#f4de81;color:white}button{background:#14634e;color:#fff;border:0;cursor:pointer;font:inherit;font-weight:600;padding:10px 16px;border-radius:8px;white-space:nowrap}
+button:hover{filter:brightness(1.14)}button.light{background:#e6eee8;color:#194837}button.line{background:none;color:inherit;border:1px solid #90ada4;padding:7px 14px}button:disabled{opacity:.55;cursor:default}
+main{padding:35px 0 70px}h1,h2,h3,p{margin:0 0 8px}h1{font:normal clamp(32px,5vw,46px)/1.1 Georgia,serif;letter-spacing:-1px}
+h2{font-size:20px;letter-spacing:-.5px}h3{font-size:16px}p,small,.muted{color:#526b62}p{line-height:1.6}small{font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:17px;margin-top:22px}
+.card,dialog,.table{background:#fff;border:1px solid #d9e1da;border-radius:13px;box-shadow:0 2px 4px #17372805}
+.card,dialog{padding:22px}.card{display:flex;flex-direction:column;align-items:stretch;gap:9px;min-width:0;overflow-wrap:anywhere}
+.card footer{margin-top:auto;display:flex;align-items:center;gap:10px;justify-content:space-between}
+.paper{background:linear-gradient(#fffefa 27px,#e6ece5 28px) 0 0/100% 28px;padding:0 5px 5px;white-space:pre-wrap;height:120px;overflow:hidden;font:16px/28px Georgia,serif}
+.tag{background:#e3f1de;color:#2b6138;display:inline-flex;border-radius:30px;font-weight:650;font-size:12px;padding:4px 10px}
+.off{background:#efeee8;color:#6a6e63}.mark{background:#fff0ba;color:#715111}.actions{flex-wrap:wrap}
+.table{overflow:auto;margin-top:20px}table{width:100%;border-collapse:collapse;text-align:left}th{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#5b7069;background:#eef2eb}td,th{white-space:nowrap;border-bottom:1px solid #e5e9e3;padding:14px 18px}
+tr:last-child td{border:0}dialog{width:min(520px,93vw);color:inherit;padding:26px}dialog::backdrop{background:#09281e77}label{display:block;font-size:14px;font-weight:600;margin:16px 0 6px}
+input,select,textarea{border:1px solid #b0c5bc;border-radius:7px;background:#fff;color:inherit;padding:10px;width:100%;font:inherit}input[type=checkbox]{width:auto;accent-color:#14634e}
+textarea{height:200px;resize:vertical}form .actions{margin-top:22px;justify-content:end}#notice{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#153e34;color:white;box-shadow:0 3px 8px #0002;padding:12px 20px;border-radius:9px;z-index:3}
+.summary{border-radius:10px;background:#e5ede2;padding:16px 20px;margin:22px 0;display:flex;gap:30px;flex-wrap:wrap}.summary b{font-size:22px;margin-right:6px}
+details{margin:14px 0}pre{white-space:pre-wrap;word-break:break-word;max-height:55vh;overflow:auto}#error{color:#a53319}
+@media(max-width:650px){.brand small{display:none}nav{gap:20px}header>div{padding:12px 0}button{font-size:14px;padding:9px 12px}main{padding-top:23px}.summary{gap:14px}.card{padding:18px}}
+@media(max-width:650px){
+.brand{font-size:19px;gap:7px}.brand svg{width:29px}header .actions{gap:6px}header button.line{font-size:13px;padding:6px 9px}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:0 5px;padding-bottom:8px}nav button{font-size:14px;padding:8px 0;border:0;border-radius:6px}nav button.active{background:#2c5d50;color:#fff1a9}
+.summary{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.summary span{font-size:13px}.summary b{display:block}
+.table,table,tbody,tr{display:block}thead{display:none}tr{padding:12px 16px}tr+tr{border-top:1px solid #d9e1da}
+td{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:4px 0;border:none;white-space:normal;overflow-wrap:anywhere}
+td:before{content:attr(data-label);color:#526b62;font-size:13px}td[data-label=""]{justify-content:flex-start;padding-top:8px}td[data-label=""]:before{display:none}
+}
+</style></head><body>
+<header><div><div class="brand"><svg width="40" height="33" viewBox="0 0 42 34" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="2" y="2" width="38" height="30" rx="5"/><rect x="8" y="7" width="26" height="8" rx="1"/><path d="M8 21h4m3 0h4m3 0h4m3 0h5M12 26h18"/></svg>NeoLab <small id="site"></small></div>
+<div class="actions"><button class="line" id="refresh">Refresh</button><button class="line" id="export">Export site ↓</button></div></div>
+<nav id="tabs"></nav></header><main id="main">Connecting to the receiver…</main>
+<dialog id="modal"></dialog><div id="notice" role="status" hidden></div>
+<script>
+'use strict'
+const $=id=>document.getElementById(id)
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
+const labels=['Files','Inbox','Students','Progress','Classroom','Receiver']
+let site,rows=[],tab=0,toast,downloading=false
+const button=(text,act,id='',style='light')=>'<button type="button" class="'+style+'" data-go="'+act+'" data-id="'+id+'">'+text+'</button>'
+const tag=(text,style='')=>'<span class="tag '+style+'">'+esc(text)+'</span>'
+const title=(h,p,cta='')=>'<div class="row"><div><h1>'+h+'</h1><p>'+esc(p)+'</p></div>'+cta+'</div>'
+const grid=items=>'<div class="grid">'+items.join('')+'</div>'
+const card=body=>'<section class="card">'+body+'</section>'
+const table=(cols,list)=>list.length?'<div class="table"><table><thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+list.map(r=>'<tr>'+r.map((v,i)=>'<td data-label="'+cols[i]+'">'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<div class="summary">No entries yet.</div>'
+const summary=items=>'<div class="summary">'+items.map(([v,k])=>'<span><b>'+esc(v)+'</b>'+esc(k)+'</span>').join('')+'</div>'
+const when=r=>r.time?new Date(r.time*1000).toLocaleString():'Entry '+r.id
+const byType=t=>rows.filter(r=>r.type===t).reverse()
+const fmt=n=>(n/1024).toFixed(1)+' KB'
+function note(s){clearTimeout(toast);$('notice').textContent=s;$('notice').hidden=false;toast=setTimeout(()=>$('notice').hidden=true,5000)}
+async function api(url,cmd){
+ const res=await fetch(url,{method:cmd?'POST':'GET',headers:{'X-NeoLab':'1'},body:cmd?JSON.stringify(cmd):undefined,cache:'no-store'})
+ if(!res.ok)throw Error(await res.text())
+ return res.json()
+}
+async function reload(){
+ if(downloading)return
+ downloading=true
+ try{site=await api('/state');if(rows.length!==site.last)rows=await api('/history');render()}
+ catch(e){note('Reconnect to NeoLab Wi-Fi and refresh. '+e.message)}
+ finally{downloading=false}
+}
+function save(name,text,type='text/plain'){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+function render(){
+ $('site').textContent=site.site
+ $('tabs').innerHTML=labels.map((l,i)=>button(l,'tab',i,i===tab?'active':'')).join('')
+ const math=byType('math'),inbox=byType('inbox')
+ let html=''
+ if(tab===0)html=title('Writing shelf','Open a blank AlphaWord slot and press Cmd+O to choose a published file.',site.files.length<8?button('+ New file','file',0,''):'')+
+ grid(site.files.map(f=>card('<div class="row"><h2>'+esc(f.title)+'</h2>'+tag(f.published?'Published':'Draft',f.published?'':'off')+'</div><div class="paper">'+esc(f.text.slice(0,180))+'</div><footer><small>'+f.text.length+' / 1200 characters</small>'+button('Edit file','file',f.id)+'</footer>')))
+ if(tab===1)html=title('Inbox','Press Cmd+Send in AlphaWord to send a copy. Refresh to see new arrivals.')+
+ table(['Received','Device','Text',''],inbox.map(r=>[when(r),'NEO '+r.slot,esc(r.text.slice(0,35)),button('Read','read',r.id)+' '+button('Download','download',r.id)]))
+ if(tab===2)html=title('Students','Use aliases and disposable PINs. NEO radio traffic is unencrypted.',site.students.length<16?button('+ New student','student',0,''):'')+
+ grid(site.students.map(s=>{
+ const work=math.filter(r=>r.student===s.id)
+ return card('<div class="row"><h2>'+esc(s.login)+'</h2>'+tag(s.enabled?'Active':'Paused',s.enabled?'':'off')+'</div><p>MathFacts · Addition '+s.level+'<br>Time goal · '+s.goal+' seconds</p><footer><small>'+work.length+' completed</small>'+button('Edit assignment','student',s.id)+'</footer>')
+ }))
+ if(tab===3){
+ html=title('Progress','Completed MathFacts sessions, reading quizzes and typing tests.')+
+ '<label for="filter">Student</label><select id="filter"><option value="0">All students</option>'+site.students.map(s=>'<option value="'+s.id+'">'+esc(s.login)+'</option>').join('')+'</select><div id="report"></div>'
+ }
+ if(tab===4)html=title('Classroom','Start a new poll, then open Responder on each NEO.',button('New poll','poll',0,''))+
+ grid([card('<div>'+tag('Poll '+site.poll,'mark')+'</div><h2>'+esc(site.prompt)+'</h2>'+summary([1,2].map(n=>[site.devices.filter(d=>d.vote===n).length,'voted '+(n===1?'A':'B')]))),
+ card('<div>'+tag('Reading Practice')+'</div><h2>The Red Door</h2><p>Read Story on the writing shelf. Open Accelerated Reader and enter quiz 1. Two correct answers out of three earn a pass.</p>')])+
+ table(['NEO','Current vote','Last request'],site.devices.map(d=>[d.slot,['Waiting','A','B'][d.vote],d.age<0?'No activity':d.age+'s ago']))
+ if(tab===5)html=title('Receiver','Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+
+ grid([card('<h2>'+esc(site.site)+'</h2><p>NEO network · '+esc(site.network)+'<br>Radio channel · 20<br>Paired devices · '+site.devices.length+' / 16</p><footer>'+button('Pair a NEO','pair')+'</footer>'),
+ card('<h2>Storage</h2><p>'+fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+site.last+' records saved on flash</p><small>Export a copy regularly. Exports omit passwords, PINs and device addresses.</small>')])+
+ (site.pairing?'<div class="summary">Pairing is open. On one NEO, search for networks and select '+esc(site.network)+'. Refresh to check enrollment.</div>':'')+
+ table(['Device','Last contact'],site.devices.map(d=>['NEO '+d.slot,d.age<0?'No activity':d.age+'s ago']))+
+ '<p style="margin-top:16px">Last request · '+esc(site.status||'None since startup')+'</p>'
+ $('main').innerHTML=html
+ if(tab===3){$('filter').onchange=progress;progress()}
+}
+function progress(){
+ const id=+$('filter').value, list=t=>byType(t).filter(r=>!id||r.student===id)
+ const m=list('math'),r=list('reading'),t=list('typing')
+ $('report').innerHTML=summary([[m.length,m.length===1?'math session':'math sessions'],[m.reduce((a,b)=>a+b.correct,0)+' / '+m.length*4,'correct'],[r.length,r.length===1?'reading quiz':'reading quizzes'],[t.length,t.length===1?'typing upload':'typing uploads']])+
+ '<h2>MathFacts</h2>'+table(['When','Student','Activity','Level','Score','Time / goal',''],m.map(x=>[when(x),esc(x.login),x.work==='P'?'Practice':'Test',x.level,x.correct+'/4',(x.ms/1000)+'s / '+x.goal+'s',button('Details','detail',x.id)]))+
+ '<h2 style="margin-top:28px">Reading</h2>'+table(['When','Student','Quiz','Score'],r.map(x=>[when(x),esc(x.login),esc(x.quiz),x.correct+'/3']))+
+ '<h2 style="margin-top:28px">KeyWords</h2>'+table(['When','Student','Lesson','Words/min','Errors'],t.flatMap(x=>x.lessons.map(l=>[when(x),esc(x.login),l.lesson,l.wpm,l.errors])))
+}
+function field(name,label,value='',attrs=''){
+ return '<label for="f-'+name+'">'+label+'</label><input id="f-'+name+'" name="'+name+'" value="'+esc(value)+'" '+attrs+'>'
+}
+const check=(label,on)=>'<label><input name="enabled" type="checkbox" '+(on?'checked':'')+'> '+label+'</label>'
+function form(op,id,h,content,submit='Save'){
+ const m=$('modal')
+ m.innerHTML='<form><h2>'+esc(h)+'</h2>'+content+'<p id="error" role="alert"></p><div class="actions">'+button(submit?'Cancel':'Close','close')+(submit?'<button type="submit">'+submit+'</button>':'')+'</div></form>'
+ m.querySelector('form').onsubmit=async e=>{
+  e.preventDefault()
+  const data=Object.fromEntries(new FormData(e.target))
+  data.enabled=!!data.enabled
+  if(op==='student'){data.goal=+data.goal;data.level=+data.level}
+  e.submitter.disabled=true
+  try{await api('/change',{op,id,...data});m.close();await reload();note(op==='pair'?'Pairing is open for 45 seconds':'Saved on the receiver')}
+  catch(err){$('error').textContent=err.message;e.submitter.disabled=false}
+ }
+ m.showModal()
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-go]')
+ if(!b)return
+ const id=+b.dataset.id,op=b.dataset.go
+ const row=rows.find(x=>x.id===id)
+ if(op==='tab'){tab=id;render();reload()}
+ if(op==='close')$('modal').close()
+ if(op==='file'){
+  const f=site.files.find(f=>f.id===id)
+  form(op,id||site.files.length+1,f?'Edit file':'New file',field('title','Display name',f?.title,'required maxlength="16"')+
+   '<label for="text">AlphaWord text</label><textarea id="text" name="text" required maxlength="1200">'+esc(f?.text)+'</textarea><small>Up to 1,200 printable ASCII characters. Use straight quotes.</small>'+check('Publish on the writing shelf',f?.published??true))
+ }
+ if(op==='student'){
+  const s=site.students.find(s=>s.id===id)
+  form(op,id||site.students.length+1,s?'Edit student':'New student',
+    field('login','Login alias',s?.login,'required maxlength="16" pattern="[a-z0-9]+" autocomplete="off"')+
+    field('pin',s?'New PIN (leave blank to keep)':'Disposable PIN','','type="password" inputmode="numeric" pattern="[0-9]{4,8}" autocomplete="new-password" '+(s?'':'required'))+
+    '<small>Use 4 to 8 digits. Never reuse a personal PIN.</small><label for="level">Addition assignment</label><select name="level" id="level"><option value="1">Level 1 · sums up to 8</option><option value="2" '+(s?.level===2?'selected':'')+'>Level 2 · sums up to 16</option></select>'+
+    field('goal','Time goal in seconds',s?.goal??90,'type="number" required min="5" max="300"')+check('Allow login',s?.enabled??true))
+ }
+ if(op==='site')form(op,0,'Receiver settings',field('site','Classroom name',site.site,'required maxlength="32"')+field('network','NEO network name',site.network,'required maxlength="8" pattern="[A-Za-z0-9]+"')+'<small>After renaming, search for networks again. Your Wi-Fi name stays the same.</small>')
+ if(op==='pair')form(op,0,'Pair one NEO','<p>Keep other devices idle. Select Search for Networks on the new NEO and choose '+esc(site.network)+' within 45 seconds. The first new device to request a connection joins the roster.</p>','Start pairing')
+ if(op==='poll')form(op,0,'New A/B poll',field('prompt','Question with A and B choices',site.prompt,'required maxlength="60"')+'<small>A new poll clears current votes. Earlier responses stay in the export.</small>','Start poll')
+ if(op==='detail')form(op,id,'MathFacts · '+row.correct+' of 4',table(['Question','Result','Time'],row.flags.split('_').map((v,i)=>[i+1,v==='1'?'Correct':'Missed',Number(row.times.split('_')[i])/1000+'s'])),null)
+ if(op==='read')form(op,id,'NEO '+row.slot+' · '+when(row),'<pre>'+esc(row.text)+'</pre>'+button('Save text','download',id)+' '+button('Original bytes','raw',id),null)
+ if(op==='download')save('neo-'+row.slot+'-'+id+'.txt',row.text.replaceAll('\r','\n'))
+ if(op==='raw')save('neo-'+row.slot+'-'+id+'.bin',Uint8Array.from(row.text,c=>c.charCodeAt(0)),'application/octet-stream')
+})
+$('refresh').onclick=reload
+$('export').onclick=async()=>{
+ try{
+  const s=await api('/state'),h=await api('/history')
+  if(s.last!==h.length)throw Error('Data changed. Try exporting again.')
+  save('neolab-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify({version:1,site:s,history:h},null,2),'application/json')
+ }catch(err){note(err.message)}
+}
+api('/change',{op:'clock',time:Math.floor(Date.now()/1000)}).catch(()=>{}).finally(reload)
+</script></body></html>

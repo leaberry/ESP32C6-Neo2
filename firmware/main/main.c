@@ -10,6 +10,9 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#ifdef NEOLAB_STANDALONE
+#include "site.h"
+#endif
 
 enum { CONFIGURE = 1, STATUS = 2, RX = 3, OFFER = 4, TX = 5, PEER = 6, REPLY = 7, MAX_BODY = 125 };
 typedef struct __attribute__((packed)) {
@@ -32,7 +35,9 @@ typedef struct {
 static QueueHandle_t packets;
 static volatile uint32_t received, dropped;
 static volatile int8_t threshold = -60;
+#ifndef NEOLAB_STANDALONE
 static uint32_t serial_id;
+#endif
 static uint16_t dwell;
 static uint8_t channel;
 static int64_t next_hop;
@@ -55,7 +60,9 @@ typedef struct {
 static uint8_t eui[8], dsn, count;
 static link_t links[MAX_PEERS];
 static volatile bool paired_mode;
+#ifndef NEOLAB_STANDALONE
 static uint32_t offer_id;
+#endif
 
 static void cancel_reply(link_t *link)
 {
@@ -172,6 +179,42 @@ static link_t * from_peer(const packet_t *p, size_t *body)
     return NULL;
 }
 
+#ifdef NEOLAB_STANDALONE
+static void sync_site(void)
+{
+    while (count < cfg.count) {
+        memcpy(links[count].addr, cfg.peers[count], 8);
+        count++;
+    }
+    strcpy(name, cfg.network);
+}
+
+void reply_data(int slot, uint8_t service, uint8_t transfer, const char *data, size_t len)
+{
+    if (!len || len > MAX_REPLY) return;
+    link_t *link = &links[slot];
+    cancel_reply(link);
+    for (size_t at = 0; at < len; at += 94) {
+        size_t size = len - at > 94 ? 94 : len - at;
+        packet_t f = {.size = size + 8, .bytes = {0x18, service,
+            (at ? 0 : 2) | (at + size == len), 0, transfer, at, at >> 8, 0}};
+        uint8_t sum = 0;
+        for (int i = 0; i < 8; ++i) sum += f.bytes[i];
+        f.bytes[3] = sum;
+        memcpy(f.bytes + 8, data + at, size);
+        if (!xQueueSend(link->downlink, &f, 0)) {
+            cancel_reply(link);
+            return;
+        }
+    }
+    if (esp_ieee802154_add_pending_addr(link->short_id, true) != ESP_OK) {
+        cancel_reply(link);
+        return;
+    }
+    link->expires = esp_timer_get_time() + 15000000;
+}
+#endif
+
 static bool handle_packet(const packet_t *p)
 {
     if (!paired_mode || (p->size == 8 && p->bytes[7] == 7)) {
@@ -180,6 +223,18 @@ static bool handle_packet(const packet_t *p)
     }
     size_t pos;
     link_t *link = from_peer(p, &pos);
+#ifdef NEOLAB_STANDALONE
+    if (!link && p->size == 19 && p->bytes[0] == 0x23 && p->bytes[1] == 0xc8 &&
+            p->bytes[3] == (uint8_t)pan && p->bytes[4] == pan >> 8 &&
+            !p->bytes[5] && !p->bytes[6] && p->bytes[17] == 1 && enroll(p->bytes + 9)) {
+        sync_site();
+        link = from_peer(p, &pos);
+    }
+    if (link && (p->bytes[0] & 7) == 1 && p->bytes[1] == 0x88 && pos == 9) {
+        receive_data(link - links, p->bytes + pos, p->size - pos);
+        return true;
+    }
+#endif
     if (!link) {
         return false;
     }
@@ -200,6 +255,9 @@ static bool handle_packet(const packet_t *p)
     uint8_t cmd = p->bytes[pos];
     if (cmd == 1 && p->size == pos + 2) {
         cancel_reply(link);
+#ifdef NEOLAB_STANDALONE
+        reset_client(link - links);
+#endif
         ESP_ERROR_CHECK(esp_ieee802154_add_pending_addr(link->addr, false));
         link->pending_until = esp_timer_get_time() + 3000000;
     } else if (cmd == 4 && link->pending_until && !busy && !result) {
@@ -238,6 +296,7 @@ void esp_ieee802154_receive_done(uint8_t *frame, esp_ieee802154_frame_info_t *in
     }
 }
 
+#ifndef NEOLAB_STANDALONE
 static void emit(header_t h, const void *body)
 {
     uint8_t wire[sizeof(h) + MAX_BODY + 4];
@@ -254,6 +313,10 @@ static void emit(header_t h, const void *body)
     }
 }
 
+#else
+#define emit(...) ((void)0)
+#endif
+
 static void tune(uint8_t ch)
 {
     ESP_ERROR_CHECK(esp_ieee802154_sleep());
@@ -263,6 +326,7 @@ static void tune(uint8_t ch)
     next_hop = esp_timer_get_time() + dwell * 1000LL;
 }
 
+#ifndef NEOLAB_STANDALONE
 static void status(uint32_t id)
 {
     struct __attribute__((packed)) {
@@ -370,10 +434,12 @@ static void ingest(uint8_t byte)
     status(h.id);
 }
 
+#endif
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(nvs_flash_init());
-    usb_serial_jtag_driver_config_t usb = {.rx_buffer_size = 512, .tx_buffer_size = 4096};
+    usb_serial_jtag_driver_config_t usb = {.rx_buffer_size = 4096, .tx_buffer_size = 4096};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     packets = xQueueCreate(32, sizeof(packet_t));
     configASSERT(packets);
@@ -382,6 +448,10 @@ void app_main(void)
         links[i].downlink = xQueueCreate(32, sizeof(packet_t));
         configASSERT(links[i].downlink);
     }
+#ifdef NEOLAB_STANDALONE
+    site_init();
+    portal_start();
+#endif
     ESP_ERROR_CHECK(esp_ieee802154_enable());
     uint8_t mac[8];
     ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_IEEE802154));
@@ -392,14 +462,29 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_ieee802154_set_promiscuous(true));
     ESP_ERROR_CHECK(esp_ieee802154_set_txpower(0));
     ESP_ERROR_CHECK(esp_ieee802154_set_rx_when_idle(true));
+#ifdef NEOLAB_STANDALONE
+    threshold = -96;
+    pan = 0x6e32;
+    deadline = INT64_MAX;
+    sync_site();
+    tune(20);
+    radio_mode(true);
+#else
     tune(15);
     int64_t next_status = 0;
+#endif
     for (;;) {
+#ifdef NEOLAB_STANDALONE
+        usb_poll();
+        site_lock();
+        sync_site();
+#else
         uint8_t input[64];
         int n = usb_serial_jtag_read_bytes(input, sizeof(input), pdMS_TO_TICKS(2));
         for (int i = 0; i < n; i++) {
             ingest(input[i]);
         }
+#endif
         int64_t now = esp_timer_get_time();
         if (deadline && now >= deadline) {
             deadline = 0;
@@ -441,10 +526,12 @@ void app_main(void)
         if (dwell && now >= next_hop) {
             tune(channel == 25 ? 11 : channel + 1);
         }
+#ifndef NEOLAB_STANDALONE
         if (now >= next_status) {
             status(0);
             next_status = now + 1000000;
         }
+#endif
         packet_t p;
         for (int i = 0; i < 8 && xQueueReceive(packets, &p, 0) == pdTRUE; i++) {
             if (!handle_packet(&p)) {
@@ -453,5 +540,8 @@ void app_main(void)
             emit((header_t){.type = RX, .id = ++serial_id, .channel = p.channel,
                             .length = p.size, .us = p.us, .rssi = p.rssi, .lqi = p.lqi}, p.bytes);
         }
+#ifdef NEOLAB_STANDALONE
+        site_unlock();
+#endif
     }
 }

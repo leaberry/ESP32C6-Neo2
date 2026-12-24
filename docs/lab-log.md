@@ -95,3 +95,31 @@ and roster match for both rows. These uploads were seconds apart. The
 | multi8 | With a roster, the host now defaults to -96 dBm. Device 1 completed all Reader requests in sequence and saved 3/3 for test1. Its polls were also stronger at -57 to -55 dBm, so this test does not isolate the effect of the lower cutoff. |
 | multi8, second check | The owner confirmed a faster response and a passing score. Beamer sent ONE over infrared from device 1 to device 2. Cmd+Send on device 2 stored those same three bytes under the second roster entry. |
 | full16 | A temporary roster with the two real addresses and 14 synthetic entries reached mode 17 on the C6. There were no serial errors. The regular roster still contains two entries. This run tested configuration only. |
+
+## Standalone C6
+
+ESP-IDF 5.5.5 built the 8 MB appliance. The final application SHA-256 is
+`49bde2b3c8a7d6d8d882b681d3265e72f6bcb9e365dda89c6a1fc9b9f42ebea1`.
+
+With the PC host stopped, device 1 selected Story with Cmd+O and sent it
+back. The first flash record contained all 78 bytes. Device 2 completed
+a MathFacts Practice with 4/4 in 8.75 seconds against a 90-second goal.
+The owner confirmed both operations. The C6 was advertising its access
+point during the trial.
+
+The USB export unpacked into text, original bytes, CSV and JSON. After an
+application update and reset, both records still matched the export. The
+roster still had two devices and the Wi-Fi password was unchanged. The
+dashboard read over USB matched the source byte for byte. The onboard
+HTTP check got a successful JSON response from /state.
+
+A USB test changed Journal to an unpublished two-line text and assigned
+addition level 2 with a 75-second goal to test3. The board rejected a
+1,201-character text and a 301-second goal. Both original entries were
+restored and compared with the earlier snapshot. Headless Chrome checked
+the six tabs, forms and downloads with synthetic records.
+
+The HTTP check used the C6's own network stack. The PC has Ethernet only.
+A phone session, a radio transfer while a browser is connected and standalone
+repeats of the three classroom applets still need field checks. The earlier
+classroom trials used the PC host.

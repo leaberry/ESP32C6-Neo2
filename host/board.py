@@ -1,0 +1,97 @@
+"""Optional USB setup and portable exports for the standalone firmware."""
+import argparse
+import json
+from pathlib import Path
+import time
+
+from .roster import validate
+
+
+def request(port, command):
+    port.write((command + "\n").encode("ascii"))
+    line = port.read_until(b"\n", 200000)
+    if not line.endswith(b"\n"):
+        raise TimeoutError("No complete response from standalone NeoLab")
+    return line.decode().rstrip("\r\n")
+
+
+def open_board(device):
+    import serial
+    port = serial.Serial(None, 115200, timeout=1, write_timeout=3)
+    port.dtr = False
+    port.rts = False
+    port.port = device
+    port.open()
+    try:
+        for _ in range(12):
+            port.reset_input_buffer()
+            port.write(b"\nSTATE\n")
+            data = port.read_until(b"\n", 100000)
+            if data.startswith(b'{"site":') and data.endswith(b"\n"):
+                port.timeout = 8
+                return port
+            time.sleep(.3)
+        raise TimeoutError("Standalone firmware did not answer on " + device)
+    except BaseException:
+        port.close()
+        raise
+
+
+def export(port, path):
+    state = json.loads(request(port, "STATE"))
+    with path.open("x", encoding="utf-8") as out:
+        out.write('{"version":1,"site":')
+        json.dump(state, out)
+        out.write(',"history":[')
+        for index in range(1, state["last"]+1):
+            row = json.loads(request(port, f"ROW {index}"))
+            if not row or row["id"] != index:
+                raise ValueError(f"Missing entry {index}")
+            if index > 1:
+                out.write(",")
+            json.dump(row, out)
+        out.write("]}\n")
+
+
+def main():
+    from serial.tools.list_ports import comports
+    cli = argparse.ArgumentParser()
+    cli.add_argument("--port")
+    cli.add_argument("action", choices=("access", "status", "pair", "export", "clock", "check"))
+    cli.add_argument("--peer", type=Path, default=Path("local/peer.txt"))
+    cli.add_argument("--out", type=Path)
+    args = cli.parse_args()
+    ports = [p.device for p in comports() if (p.vid,p.pid)==(0x303a,0x1001)]
+    if not args.port and len(ports) != 1:
+        cli.error("Specify the C6 with --port")
+    if args.port and args.port not in ports:
+        cli.error("Expected Espressif native USB Serial/JTAG")
+    with open_board(args.port or ports[0]) as port:
+        port.reset_input_buffer()
+        if args.action == "access":
+            wifi, password = request(port, "ACCESS").split()
+            print("Network", wifi, "\nPassword", password, "\nOpen http://192.168.4.1/")
+        elif args.action == "pair":
+            peers = validate(args.peer.read_text(encoding="ascii"))
+            for p in peers:
+                if request(port, "PAIR " + p) != "OK":
+                    raise ValueError("Roster full or pairing failed")
+            print("Registered",len(peers),"devices")
+        elif args.action == "status":
+            s = json.loads(request(port, "STATE"))
+            print(s["site"],s["network"],len(s["devices"]),"devices,",s["last"],"records,",
+                  s["heap"],"bytes free,",s["status"])
+        elif args.action == "check":
+            print(request(port, "CHECK"))
+        elif args.action == "clock":
+            print(request(port, 'POST {"op":"clock","time":%d}' % time.time()))
+        elif args.action == "export":
+            folder = Path("local/exports")
+            folder.mkdir(exist_ok=True, parents=True)
+            path = args.out or folder / time.strftime("neolab-%Y%m%d-%H%M%S.json")
+            export(port,path)
+            print(path)
+
+
+if __name__ == "__main__":
+    main()

@@ -213,3 +213,28 @@ of 25 bytes each at offset 255, the active count at 781 and zero-based
 indices at 782. KeyWordsLesson maps bytes 21 to 24 of a row to actual WPM,
 errors, target WPM and allowed errors. Retain only recognized test IDs and
 lesson fields. Never log the tk header value or save a raw student record.
+
+## Standalone build
+
+The C6 shares the radio driver with the USB host build. Each roster entry
+has its own reassembly buffer and pending reply queue. The standalone code
+takes consecutive 94-byte chunks up to 16 KiB per request. A new first
+fragment starts a fresh message. Unfinished messages expire after 15 seconds.
+The receiver checks the SDTP length before dispatch and echoes ri in the reply.
+
+The dashboard uses GET /state for settings and roster status, GET /history
+for a streamed array of records and POST /change for edits. All three require
+the X-NeoLab header set to 1. The root page and API accept the board's own
+IPv4 address as Host. Wi-Fi admission controls access to the dashboard.
+
+The settings partition at 0x210000 holds a versioned NVS blob and the
+current votes. The records partition at 0x230000 stores numbered JSON files.
+The receiver writes each new entry to a temporary file and renames it before
+acknowledging success. An unreadable nonblank partition stops startup.
+
+The standalone USB console accepts one ASCII command per line. STATE and
+ROW n return JSON. CHECK requests /state on the C6 itself. PAGE returns
+the embedded HTML. POST followed by a JSON object uses the same settings
+handler as the dashboard. PAIR followed by a 16-digit hexadecimal address
+adds a roster entry. ACCESS returns private Wi-Fi credentials. Keep console
+output out of captures and Git.

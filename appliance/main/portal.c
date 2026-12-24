@@ -1,0 +1,259 @@
+#include "site.h"
+#include "esp_http_server.h"
+#include "esp_wifi.h"
+#include "esp_mac.h"
+#include "esp_timer.h"
+#include "driver/usb_serial_jtag.h"
+#include "lwip/sockets.h"
+#include <stdio.h>
+#include <string.h>
+
+extern const char page[] asm("_binary_index_html_start");
+static char ssid[24];
+static unsigned page_views;
+
+static FILE *open_row(unsigned id)
+{
+    char path[32];
+    snprintf(path, sizeof(path), "/data/r%u", id);
+    return fopen(path, "r");
+}
+
+static char *snapshot(uint32_t *last)
+{
+    site_lock();
+    cJSON *s = state();
+    *last = last_record;
+    cJSON_AddNumberToObject(s, "uptime", esp_timer_get_time() / 1000000);
+    cJSON_AddNumberToObject(s, "views", page_views);
+    site_unlock();
+    char *json = cJSON_PrintUnformatted(s);
+    cJSON_Delete(s);
+    return json;
+}
+
+static esp_err_t web(httpd_req_t *req)
+{
+    char host[48];
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
+        (strcmp(host, "192.168.4.1") && strcmp(host, "192.168.4.1:80")))
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Open http://192.168.4.1");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    if (!strcmp(req->uri, "/")) {
+        site_lock();
+        page_views++;
+        site_unlock();
+        httpd_resp_set_type(req, "text/html; charset=utf-8");
+        return httpd_resp_sendstr(req, page);
+    }
+    char header[16];
+    if (httpd_req_get_hdr_value_str(req, "X-NeoLab", header, sizeof(header)) || strcmp(header, "1"))
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Use the dashboard");
+    httpd_resp_set_type(req, "application/json");
+    if (req->method == HTTP_POST) {
+        if (!req->content_len || req->content_len > 4096)
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid size");
+        static char buf[4097];
+        size_t used = 0;
+        while (used < req->content_len) {
+            int n = httpd_req_recv(req, buf + used, req->content_len - used);
+            if (n <= 0)
+                return ESP_FAIL;
+            used += n;
+        }
+        buf[used] = 0;
+        cJSON *cmd = cJSON_Parse(buf);
+        site_lock();
+        const char *err = change(cmd);
+        site_unlock();
+        cJSON_Delete(cmd);
+        if (err)
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err);
+        return httpd_resp_sendstr(req, "{}");
+    }
+    if (!strcmp(req->uri, "/state")) {
+        uint32_t last;
+        char *s = snapshot(&last);
+        if (!s)
+            return ESP_FAIL;
+        esp_err_t r = httpd_resp_sendstr(req, s);
+        free(s);
+        return r;
+    }
+    uint32_t last;
+    site_lock();
+    last = last_record;
+    site_unlock();
+    if (httpd_resp_sendstr_chunk(req, "[") != ESP_OK)
+        return ESP_FAIL;
+    char block[1024];
+    for (unsigned i = 1; i <= last; i++) {
+        FILE *f = open_row(i);
+        if (!f)
+            return ESP_FAIL;
+        bool ok = i == 1 || httpd_resp_sendstr_chunk(req, ",") == ESP_OK;
+        size_t n;
+        while (ok && (n = fread(block, 1, sizeof(block), f)))
+            ok = httpd_resp_send_chunk(req, block, n) == ESP_OK;
+        ok = ok && !ferror(f);
+        fclose(f);
+        if (!ok)
+            return ESP_FAIL;
+    }
+    if (httpd_resp_sendstr_chunk(req, "]") != ESP_OK)
+        return ESP_FAIL;
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+void portal_start(void)
+{
+    uint8_t mac[6];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP));
+    snprintf(ssid, sizeof(ssid), "NeoLab-%02X%02X", mac[4], mac[5]);
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_ap();
+    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&init));
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    wifi_config_t ap = {.ap = {.channel = 1, .max_connection = 3, .authmode = WIFI_AUTH_WPA2_PSK}};
+    strcpy((char *)ap.ap.ssid, ssid);
+    strcpy((char *)ap.ap.password, cfg.password);
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
+    conf.stack_size = 8192;
+    conf.lru_purge_enable = true;
+    httpd_handle_t server = NULL;
+    ESP_ERROR_CHECK(httpd_start(&server, &conf));
+    const char *routes[] = {"/", "/state", "/history", "/change"};
+    for (int i = 0; i < 4; i++) {
+        httpd_uri_t u = {.uri = routes[i], .method = i == 3 ? HTTP_POST : HTTP_GET, .handler = web};
+        ESP_ERROR_CHECK(httpd_register_uri_handler(server, &u));
+    }
+}
+
+static void send_usb(const char *s)
+{
+    while (*s) {
+        size_t n = strnlen(s, 1024);
+        int sent = usb_serial_jtag_write_bytes(s, n, pdMS_TO_TICKS(200));
+        if (sent <= 0)
+            return;
+        s += sent;
+    }
+}
+
+// A USB diagnostic can check the HTTP server without switching the PC's network.
+static bool check_http(void)
+{
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(80)};
+    addr.sin_addr.s_addr = inet_addr("192.168.4.1");
+    int sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (sock < 0)
+        return false;
+    const struct timeval timeout = {.tv_sec = 2};
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    const char *req = "GET /state HTTP/1.1\r\nHost: 192.168.4.1\r\nX-NeoLab: 1\r\nConnection: close\r\n\r\n";
+    bool ok = false;
+    if (!connect(sock, (struct sockaddr *)&addr, sizeof(addr)) &&
+        send(sock, req, strlen(req), 0) == strlen(req)) {
+        char buf[600] = {0};
+        unsigned at = 0;
+        while (at < sizeof(buf) - 1) {
+            int n = recv(sock, buf + at, sizeof(buf) - at - 1, 0);
+            if (n <= 0)
+                break;
+            at += n;
+            if (strstr(buf, "\r\n\r\n{\"site\":")) {
+                ok = !strncmp(buf, "HTTP/1.1 200", 12);
+                break;
+            }
+        }
+    }
+    close(sock);
+    return ok;
+}
+
+static void console(char *line)
+{
+    if (!strcmp(line, "ACCESS")) {
+        send_usb(ssid);
+        send_usb(" ");
+        send_usb(cfg.password);
+    } else if (!strcmp(line, "STATE")) {
+        uint32_t last;
+        char *s = snapshot(&last);
+        if (s) {
+            send_usb(s);
+            free(s);
+        }
+    } else if (!strcmp(line, "CHECK")) {
+        wifi_sta_list_t stations = {0};
+        esp_wifi_ap_get_sta_list(&stations);
+        char result[80];
+        snprintf(result, sizeof(result), "HTTP %s, %d Wi-Fi clients", check_http() ? "OK" : "failed",
+                 stations.num);
+        send_usb(result);
+    } else if (!strcmp(line, "PAGE")) {
+        send_usb(page);
+    } else if (!strncmp(line, "ROW ", 4)) {
+        FILE *f = open_row(strtoul(line + 4, NULL, 10));
+        if (f) {
+            char b[513];
+            size_t n;
+            while ((n = fread(b, 1, 512, f))) {
+                b[n] = 0;
+                send_usb(b);
+            }
+            fclose(f);
+        } else
+            send_usb("null");
+    } else if (!strncmp(line, "POST ", 5)) {
+        cJSON *cmd = cJSON_Parse(line + 5);
+        site_lock();
+        const char *err = change(cmd);
+        site_unlock();
+        cJSON_Delete(cmd);
+        send_usb(err ? err : "OK");
+    } else if (!strncmp(line, "PAIR ", 5) && strlen(line) == 21 &&
+               strspn(line + 5, "0123456789abcdefABCDEF") == 16) {
+        uint64_t v = strtoull(line + 5, NULL, 16);
+        site_lock();
+        bool ok = false;
+        for (int i = 0; i < cfg.count; i++)
+            if (!memcmp(cfg.peers[i], &v, 8))
+                ok = true;
+        if (!ok && v && v != UINT64_MAX) {
+            enroll_until = esp_timer_get_time() + 1000000;
+            ok = enroll((uint8_t *)&v);
+            enroll_until = 0;
+        }
+        site_unlock();
+        send_usb(ok ? "OK" : "ERROR");
+    } else
+        send_usb("ERROR");
+    send_usb("\n");
+}
+
+void usb_poll(void)
+{
+    static char line[4097];
+    static size_t pos;
+    char buf[96];
+    int n = usb_serial_jtag_read_bytes(buf, sizeof(buf), pdMS_TO_TICKS(2));
+    for (int i = 0; i < n; i++) {
+        if (buf[i] == '\n') {
+            if (pos && pos < sizeof(line)) {
+                line[pos] = 0;
+                console(line);
+            }
+            pos = 0;
+        } else if (pos < sizeof(line))
+            line[pos++] = buf[i];
+    }
+}

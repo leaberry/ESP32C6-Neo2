@@ -1,0 +1,372 @@
+#include "site.h"
+#include "esp_timer.h"
+#include "esp_spiffs.h"
+#include "esp_partition.h"
+#include "esp_random.h"
+#include "bootloader_random.h"
+#include "nvs_flash.h"
+#include "mbedtls/sha256.h"
+#include <ctype.h>
+#include <dirent.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <sys/time.h>
+
+settings_t cfg;
+SemaphoreHandle_t site_mutex;
+uint32_t last_record;
+int64_t enroll_until;
+uint8_t votes[16];
+long long last_seen[16];
+static nvs_handle_t store;
+static char trace[80];
+
+void site_lock(void) { xSemaphoreTake(site_mutex, portMAX_DELAY); }
+void site_unlock(void) { xSemaphoreGive(site_mutex); }
+
+bool save_config(void)
+{
+    return nvs_set_blob(store, "site", &cfg, sizeof(cfg)) == ESP_OK && nvs_commit(store) == ESP_OK;
+}
+
+static void pin_digest(const student_t *s, const char *pin, uint8_t *out)
+{
+    uint8_t b[24] = {0};
+    memcpy(b, s->salt, 16);
+    memcpy(b + 16, pin, strlen(pin));
+    ESP_ERROR_CHECK(mbedtls_sha256(b, sizeof(b), out, 0));
+}
+
+bool verify_student(int idx, const char *pin)
+{
+    uint8_t digest[32];
+    if (idx < 0 || idx >= MAX_STUDENTS || !cfg.students[idx].enabled || strlen(pin) > 8)
+        return false;
+    pin_digest(&cfg.students[idx], pin, digest);
+    return !memcmp(digest, cfg.students[idx].digest, 32);
+}
+
+static void set_pin(student_t *s, const char *pin)
+{
+    esp_fill_random(s->salt, sizeof(s->salt));
+    pin_digest(s, pin, s->digest);
+}
+
+bool enroll(const uint8_t *address)
+{
+    if (esp_timer_get_time() >= enroll_until || cfg.count >= 16)
+        return false;
+    for (int i = 0; i < cfg.count; ++i)
+        if (!memcmp(cfg.peers[i], address, 8))
+            return false;
+    memcpy(cfg.peers[cfg.count++], address, 8);
+    enroll_until = 0;
+    if (save_config())
+        return true;
+    cfg.count--;
+    return false;
+}
+
+static void defaults(void)
+{
+    cfg.version = 1;
+    strcpy(cfg.site, "Home classroom");
+    strcpy(cfg.network, "NeoLab");
+    cfg.poll = 42;
+    strcpy(cfg.prompt, "A Blue, B Green");
+    for (int i = 0; i < 3; i++) {
+        student_t *s = &cfg.students[i];
+        snprintf(s->login, sizeof(s->login), "test%d", i + 1);
+        set_pin(s, "1234");
+        s->level = 1;
+        s->goal = 90;
+        s->enabled = 1;
+    }
+    cfg.files[0] = (file_t){
+        "Journal", "Journal\r\rWhat is one thing you noticed today that most people missed?\r", 1};
+    cfg.files[1] = (file_t){
+        "Story", "Story\r\rA small red door appeared in the garden overnight. What was behind it?\r", 1};
+}
+
+void site_init(void)
+{
+    site_mutex = xSemaphoreCreateMutex();
+    configASSERT(site_mutex);
+    ESP_ERROR_CHECK(nvs_flash_init_partition("settings"));
+    ESP_ERROR_CHECK(nvs_open_from_partition("settings", "neolab", NVS_READWRITE, &store));
+    size_t n = sizeof(cfg);
+    esp_err_t status = nvs_get_blob(store, "site", &cfg, &n);
+    if (status == ESP_ERR_NVS_NOT_FOUND) {
+        bootloader_random_enable();
+        defaults();
+        for (int i = 0; i < 20; i++)
+            cfg.password[i] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[esp_random() % 32];
+        bootloader_random_disable();
+        if (!save_config())
+            abort();
+    } else {
+        ESP_ERROR_CHECK(status);
+        if (n != sizeof(cfg) || cfg.version != 1 || cfg.count < 0 || cfg.count > 16)
+            abort();
+    }
+    esp_vfs_spiffs_conf_t fs = {.base_path = "/data", .partition_label = "records", .max_files = 5};
+    if (esp_vfs_spiffs_register(&fs) != ESP_OK) {
+        // A failed mount must never erase an existing site.
+        const esp_partition_t *p = esp_partition_find_first(
+            ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "records");
+        if (!p)
+            abort();
+        static uint8_t block[1024];
+        for (size_t at = 0; at < p->size; at += sizeof(block)) {
+            ESP_ERROR_CHECK(esp_partition_read(p, at, block, sizeof(block)));
+            for (int i = 0; i < sizeof(block); i++)
+                if (block[i] != 255)
+                    abort();
+        }
+        fs.format_if_mount_failed = true;
+        ESP_ERROR_CHECK(esp_vfs_spiffs_register(&fs));
+    }
+    DIR *d = opendir("/data");
+    if (!d)
+        abort();
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        unsigned id;
+        if (sscanf(e->d_name, "r%u", &id) == 1 && id > last_record)
+            last_record = id;
+    }
+    closedir(d);
+    for (int i = 0; i < 16; i++) {
+        char k[12];
+        uint32_t v = 0;
+        snprintf(k, sizeof(k), "v%d", i);
+        if (nvs_get_u32(store, k, &v) == ESP_OK && v / 256 == cfg.poll)
+            votes[i] = v % 256;
+    }
+}
+
+bool record(cJSON *row, int slot, const char *type, int student)
+{
+    if (!row)
+        return false;
+    uint32_t id = last_record + 1;
+    time_t now = time(NULL);
+    cJSON_AddNumberToObject(row, "id", id);
+    cJSON_AddNumberToObject(row, "slot", slot + 1);
+    cJSON_AddNumberToObject(row, "time", now > 1700000000 ? now : 0);
+    cJSON_AddStringToObject(row, "type", type);
+    if (student > 0) {
+        cJSON_AddNumberToObject(row, "student", student);
+        cJSON_AddStringToObject(row, "login", cfg.students[student - 1].login);
+    }
+    char *json = cJSON_PrintUnformatted(row);
+    cJSON_Delete(row);
+    if (!json)
+        return false;
+    size_t total, used;
+    bool ok = false;
+    if (esp_spiffs_info("records", &total, &used) == ESP_OK &&
+        used + strlen(json) + 32768 < total * 3 / 4) {
+        char path[28];
+        snprintf(path, sizeof(path), "/data/r%lu", (unsigned long)id);
+        FILE *f = fopen("/data/pending", "w");
+        if (f) {
+            bool written = fwrite(json, 1, strlen(json), f) == strlen(json);
+            ok = fclose(f) == 0 && written && rename("/data/pending", path) == 0;
+        }
+    }
+    free(json);
+    if (ok) {
+        last_record = id;
+        if (!strcmp(type, "vote")) {
+            char key[12];
+            snprintf(key, sizeof(key), "v%d", slot);
+            if (nvs_set_u32(store, key, cfg.poll * 256 + votes[slot]) != ESP_OK ||
+                nvs_commit(store) != ESP_OK)
+                return false;
+        }
+    }
+    return ok;
+}
+
+void diagnostics(int slot, const char *route, int status)
+{
+    snprintf(trace, sizeof(trace), "NEO %d %.36s %d", slot + 1, route, status);
+    last_seen[slot] = esp_timer_get_time() / 1000000;
+}
+
+cJSON *state(void)
+{
+    cJSON *out = cJSON_CreateObject();
+    if (!out)
+        return NULL;
+    cJSON_AddStringToObject(out, "site", cfg.site);
+    cJSON_AddStringToObject(out, "network", cfg.network);
+    cJSON_AddStringToObject(out, "prompt", cfg.prompt);
+    cJSON_AddNumberToObject(out, "poll", cfg.poll);
+    cJSON_AddNumberToObject(out, "last", last_record);
+    cJSON_AddNumberToObject(out, "heap", esp_get_free_heap_size());
+    cJSON_AddStringToObject(out, "status", trace);
+    size_t total = 0, used = 0;
+    esp_spiffs_info("records", &total, &used);
+    cJSON_AddNumberToObject(out, "used", used);
+    cJSON_AddNumberToObject(out, "capacity", total * 3 / 4);
+    int64_t t = esp_timer_get_time();
+    cJSON_AddNumberToObject(out, "pairing", enroll_until > t ? (enroll_until - t) / 1000000 : 0);
+    cJSON *peers = cJSON_AddArrayToObject(out, "devices");
+    for (int i = 0; i < cfg.count; i++) {
+        cJSON *p = cJSON_CreateObject();
+        cJSON_AddNumberToObject(p, "slot", i + 1);
+        cJSON_AddNumberToObject(p, "age", last_seen[i] ? t / 1000000 - last_seen[i] : -1);
+        cJSON_AddNumberToObject(p, "vote", votes[i]);
+        cJSON_AddItemToArray(peers, p);
+    }
+    cJSON *students = cJSON_AddArrayToObject(out, "students");
+    for (int i = 0; i < MAX_STUDENTS; i++) {
+        student_t *s = &cfg.students[i];
+        if (!s->login[0])
+            continue;
+        cJSON *p = cJSON_CreateObject();
+        cJSON_AddNumberToObject(p, "id", i + 1);
+        cJSON_AddStringToObject(p, "login", s->login);
+        cJSON_AddNumberToObject(p, "level", s->level);
+        cJSON_AddNumberToObject(p, "goal", s->goal);
+        cJSON_AddBoolToObject(p, "enabled", s->enabled);
+        cJSON_AddItemToArray(students, p);
+    }
+    cJSON *files = cJSON_AddArrayToObject(out, "files");
+    for (int i = 0; i < MAX_FILES; i++) {
+        file_t *f = &cfg.files[i];
+        if (!f->title[0])
+            continue;
+        cJSON *p = cJSON_CreateObject();
+        cJSON_AddNumberToObject(p, "id", i + 1);
+        cJSON_AddStringToObject(p, "title", f->title);
+        cJSON_AddStringToObject(p, "text", f->text);
+        cJSON_AddBoolToObject(p, "published", f->published);
+        cJSON_AddItemToArray(files, p);
+    }
+    return out;
+}
+
+static const char *str(cJSON *o, const char *k)
+{
+    const char *s = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, k));
+    return s ? s : "";
+}
+
+static int number(cJSON *o, const char *k)
+{
+    cJSON *v = cJSON_GetObjectItemCaseSensitive(o, k);
+    return cJSON_IsNumber(v) ? v->valueint : 0;
+}
+
+static bool plain(const char *s, size_t max, bool lines)
+{
+    if (!s[0] || strlen(s) > max)
+        return false;
+    for (; *s; s++) {
+        if (lines && (*s == '\n' || *s == '\r'))
+            continue;
+        if (*s < 32 || *s > 126 || (!lines && strchr("{}\\", *s)))
+            return false;
+    }
+    return true;
+}
+
+static const char *update(cJSON *cmd)
+{
+    const char *op = str(cmd, "op");
+    int id = number(cmd, "id");
+    bool active = cJSON_IsTrue(cJSON_GetObjectItem(cmd, "enabled"));
+    if (!strcmp(op, "site")) {
+        const char *site = str(cmd, "site"), *name = str(cmd, "network");
+        if (!plain(site, 32, false) || !plain(name, 8, false))
+            return "Check site and network names";
+        for (const char *p = name; *p; p++)
+            if (!isalnum((unsigned char)*p))
+                return "Use letters and numbers";
+        strcpy(cfg.site, site);
+        strcpy(cfg.network, name);
+    } else if (!strcmp(op, "student")) {
+        if (id < 1 || id > MAX_STUDENTS)
+            return "Unknown student";
+        student_t *s = &cfg.students[id - 1];
+        const char *login = str(cmd, "login"), *pin = str(cmd, "pin");
+        int level = number(cmd, "level"), goal = number(cmd, "goal");
+        if (!plain(login, 16, false) ||
+            strspn(login, "abcdefghijklmnopqrstuvwxyz0123456789") != strlen(login))
+            return "Use a lowercase alias with letters and digits";
+        if (level < 1 || level > 2 || goal < 5 || goal > 300)
+            return "Choose level 1 or 2 and a goal of 5 to 300 seconds";
+        if (!s->login[0] || *pin) {
+            if (strlen(pin) < 4 || strlen(pin) > 8 || strspn(pin, "0123456789") != strlen(pin))
+                return "Use a disposable PIN of 4 to 8 digits";
+            set_pin(s, pin);
+        }
+        for (int i = 0; i < MAX_STUDENTS; i++)
+            if (i != id - 1 && !strcmp(cfg.students[i].login, login))
+                return "Alias in use";
+        strcpy(s->login, login);
+        s->level = level;
+        s->goal = goal;
+        s->enabled = active;
+    } else if (!strcmp(op, "file")) {
+        if (id < 1 || id > MAX_FILES)
+            return "Unknown file";
+        file_t *f = &cfg.files[id - 1];
+        const char *title = str(cmd, "title"), *body = str(cmd, "text");
+        if (!plain(title, 16, false) || !plain(body, MAX_TEXT, true))
+            return "Check the title and use 1 to 1200 printable ASCII characters";
+        for (int i = 0; i < MAX_FILES; i++)
+            if (i != id - 1 && !strcasecmp(cfg.files[i].title, title))
+                return "Title in use";
+        strcpy(f->title, title);
+        strcpy(f->text, body);
+        f->published = active;
+        for (char *p = f->text; *p; p++)
+            if (*p == '\n')
+                *p = '\r';
+    } else if (!strcmp(op, "poll")) {
+        const char *prompt = str(cmd, "prompt");
+        if (!plain(prompt, 60, false) || cfg.poll >= 9999)
+            return "Use a short A/B prompt";
+        strcpy(cfg.prompt, prompt);
+        cfg.poll++;
+    } else
+        return "Unknown operation";
+    return NULL;
+}
+
+const char *change(cJSON *cmd)
+{
+    if (!cJSON_IsObject(cmd))
+        return "Expected JSON";
+    const char *op = str(cmd, "op");
+    if (!strcmp(op, "clock")) {
+        struct timeval tv = {.tv_sec = number(cmd, "time")};
+        if (tv.tv_sec > 1700000000)
+            settimeofday(&tv, NULL);
+        return NULL;
+    }
+    if (!strcmp(op, "pair")) {
+        if (cfg.count == 16)
+            return "Roster full";
+        enroll_until = esp_timer_get_time() + 45000000;
+        return NULL;
+    }
+    settings_t *prev = malloc(sizeof(cfg));
+    if (!prev)
+        return "Busy";
+    *prev = cfg;
+    const char *err = update(cmd);
+    if (!err && !save_config())
+        err = "Could not save changes";
+    if (err)
+        cfg = *prev;
+    else if (cfg.poll != prev->poll)
+        memset(votes, 0, sizeof(votes));
+    free(prev);
+    return err;
+}
