@@ -4,13 +4,14 @@
 #include "esp_app_desc.h"
 #include "esp_crc.h"
 #include "esp_ieee802154.h"
+#include "esp_mac.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 
-enum { CONFIGURE = 1, STATUS = 2, RX = 3, OFFER = 4, TX = 5, MAX_BODY = 125 };
+enum { CONFIGURE = 1, STATUS = 2, RX = 3, OFFER = 4, TX = 5, PEER = 6, REPLY = 7, MAX_BODY = 125 };
 typedef struct __attribute__((packed)) {
     uint8_t magic[2], version, type;
     uint32_t id;
@@ -42,6 +43,38 @@ static uint8_t tx[128], bsn;
 static volatile bool busy;
 static volatile uint8_t result;
 static int64_t sent_at;
+static uint8_t eui[8], peer[8], dsn;
+static volatile bool paired_mode;
+static int64_t pending_until;
+static uint32_t offer_id;
+static QueueHandle_t downlink;
+static int64_t expires;
+static const uint8_t short_id[] = {1, 0};
+static unsigned retries;
+
+static void cancel_reply(void)
+{
+    xQueueReset(downlink);
+    esp_ieee802154_clear_pending_addr(short_id, true);
+    expires = 0;
+    retries = 0;
+}
+
+static void radio_mode(bool enable)
+{
+    ESP_ERROR_CHECK(esp_ieee802154_sleep());
+    ESP_ERROR_CHECK(esp_ieee802154_set_promiscuous(!enable));
+    ESP_ERROR_CHECK(esp_ieee802154_set_coordinator(enable));
+    ESP_ERROR_CHECK(esp_ieee802154_reset_pending_table(false));
+    cancel_reply();
+    ESP_ERROR_CHECK(esp_ieee802154_set_pending_mode(ESP_IEEE802154_AUTO_PENDING_ENABLE));
+    ESP_ERROR_CHECK(esp_ieee802154_set_panid(enable ? pan : 0xffff));
+    ESP_ERROR_CHECK(esp_ieee802154_set_short_address(enable ? 0 : 0xffff));
+    ESP_ERROR_CHECK(esp_ieee802154_set_extended_address(eui));
+    pending_until = 0;
+    paired_mode = enable;
+    ESP_ERROR_CHECK(esp_ieee802154_receive());
+}
 
 void esp_ieee802154_transmit_done(const uint8_t *frame, const uint8_t *ack,
                                   esp_ieee802154_frame_info_t *info)
@@ -57,6 +90,16 @@ void esp_ieee802154_transmit_failed(const uint8_t *frame, esp_ieee802154_tx_erro
 {
     result = 2 + error;
     busy = false;
+}
+
+static void send_frame(void)
+{
+    sent_at = esp_timer_get_time();
+    busy = true;
+    if (esp_ieee802154_transmit(tx, true) != ESP_OK) {
+        busy = false;
+        result = 255;
+    }
 }
 
 static void beacon(const packet_t *p)
@@ -81,12 +124,81 @@ static void beacon(const packet_t *p)
     for (size_t i = 12; i < length; i++) {
         tx[length] += tx[i];
     }
-    sent_at = esp_timer_get_time();
-    busy = true;
-    if (esp_ieee802154_transmit(tx, true) != ESP_OK) {
-        busy = false;
-        result = 255;
+    send_frame();
+}
+
+static bool from_peer(const packet_t *p, size_t *body)
+{
+    const uint8_t *f = p->bytes;
+    if (!paired_mode || p->size < 10 || f[1] & 0x33 || (f[0] & 0x88) ||
+            f[3] != (uint8_t)pan || f[4] != (pan >> 8)) {
+        return false;
     }
+    size_t pos = 7;
+    if ((f[1] & 12) == 12) {
+        if (p->size < 14 || memcmp(f + 5, eui, 8)) {
+            return false;
+        }
+        pos = 13;
+    } else if ((f[1] & 12) != 8 || f[5] || f[6]) {
+        return false;
+    }
+    if (!(f[0] & 64)) {
+        pos += 2;
+    }
+    if ((f[1] & 0xc0) == 0xc0 && p->size > pos + 8 && !memcmp(f + pos, peer, 8)) {
+        *body = pos + 8;
+        return true;
+    }
+    if ((f[1] & 0xc0) == 0x80 && p->size > pos + 2 && f[pos] == 1 && !f[pos + 1]) {
+        *body = pos + 2;
+        return true;
+    }
+    return false;
+}
+
+static bool handle_packet(const packet_t *p)
+{
+    if (!paired_mode || (p->size == 8 && p->bytes[7] == 7)) {
+        beacon(p);
+        return true;
+    }
+    size_t pos;
+    if (!from_peer(p, &pos)) {
+        return false;
+    }
+    if (p->bytes[0] == 0x63 && p->bytes[1] == 0x88 && p->bytes[pos] == 4 &&
+            expires && !busy && !result) {
+        packet_t fragment;
+        if (xQueuePeek(downlink, &fragment, 0)) {
+            uint8_t prefix[] = {fragment.size + 11, 0x61, 0x88, ++dsn, pan & 255,
+                                pan >> 8, 1, 0, 0, 0};
+            memcpy(tx, prefix, sizeof(prefix));
+            memcpy(tx + sizeof(prefix), fragment.bytes, fragment.size);
+            send_frame();
+        }
+    }
+    if ((p->bytes[0] & 7) != 3 || (p->bytes[1] & 0xc0) != 0xc0) {
+        return true;
+    }
+    uint8_t cmd = p->bytes[pos];
+    if (cmd == 1 && p->size == pos + 2) {
+        cancel_reply();
+        ESP_ERROR_CHECK(esp_ieee802154_add_pending_addr(peer, false));
+        pending_until = esp_timer_get_time() + 3000000;
+    } else if (cmd == 4 && pending_until && !busy && !result) {
+        // Compressed PAN, extended addresses, association response, short address 1.
+        uint8_t response[] = {27, 0x63, 0xcc, ++dsn, pan & 255, pan >> 8};
+        memcpy(tx, response, sizeof(response));
+        memcpy(tx + 6, peer, 8);
+        memcpy(tx + 14, eui, 8);
+        memcpy(tx + 22, "\x02\x01\x00\x00", 4);
+        send_frame();
+    } else if (cmd == 3) {
+        pending_until = 0;
+        esp_ieee802154_clear_pending_addr(peer, false);
+    }
+    return true;
 }
 
 void esp_ieee802154_receive_done(uint8_t *frame, esp_ieee802154_frame_info_t *info)
@@ -95,7 +207,7 @@ void esp_ieee802154_receive_done(uint8_t *frame, esp_ieee802154_frame_info_t *in
     received++;
     // The PHY length includes the two octets IDF replaces with RSSI and LQI.
     if (frame[0] >= 6 && frame[0] <= 127 && info->rssi >= threshold &&
-            (frame[1] & 7) == 3 && !(frame[1] & 8)) {
+            ((frame[1] & 7) == 3 || (paired_mode && (frame[1] & 7) == 1)) && !(frame[1] & 8)) {
         packet_t p = {.us = info->timestamp, .rssi = info->rssi,
                       .lqi = info->lqi, .channel = info->channel, .size = frame[0] - 2};
         memcpy(p.bytes, frame + 1, p.size);
@@ -145,38 +257,85 @@ static void status(uint32_t id)
     const esp_app_desc_t *app = esp_app_get_description();
     memcpy(s.elf, app->app_elf_sha256, 32);
     memcpy(s.idf, app->idf_ver, 32);
-    emit((header_t){.type = STATUS, .id = id, .channel = channel, .rssi = threshold, .lqi = !!deadline,
+    emit((header_t){.type = STATUS, .id = id, .channel = channel, .rssi = threshold, .lqi = paired_mode ? 2 : !!deadline,
                     .length = sizeof(s), .us = esp_timer_get_time()}, &s);
 }
 
-// Only fixed-size configuration records are accepted from USB.
+// Wait for the complete record before changing the radio or accepting a reply.
 static void ingest(uint8_t byte)
 {
-    static uint8_t buf[sizeof(header_t) + 2 + 4];
+    static uint8_t buf[sizeof(header_t) + 102 + 4];
     static size_t used;
     buf[used++] = byte;
-    if (used < sizeof(buf)) {
-        return;
-    }
     header_t h;
     uint16_t ms;
     uint32_t crc;
-    memcpy(&h, buf, sizeof(h));
-    memcpy(&ms, buf + sizeof(h), 2);
-    memcpy(&crc, buf + sizeof(h) + 2, 4);
-    bool offer = h.type == OFFER;
-    if (memcmp(buf, "N2", 2) || h.version != 1 || (!offer && h.type != CONFIGURE) || h.length != 2 ||
-            h.channel < 11 || h.channel > 25 || h.rssi > 0 || h.rssi < -100 ||
-            (offer ? (!ms || ms == 65535 || !h.us) : (ms && (ms < 10 || ms > 5000))) ||
-            esp_crc32_le(0, buf, sizeof(buf) - 4) != crc) {
+    while (true) {
+        if (used < sizeof(h)) {
+            return;
+        }
+        memcpy(&h, buf, sizeof(h));
+        size_t size = sizeof(h) + h.length;
+        bool valid_size = h.type == REPLY ? (h.length >= 9 && h.length <= 102) : h.length == 2;
+        if (!memcmp(buf, "N2", 2) && h.version == 1 && valid_size) {
+            if (used < size + 4) {
+                return;
+            }
+            memcpy(&crc, buf + size, 4);
+            if (esp_crc32_le(0, buf, size) == crc) {
+                break;
+            }
+        }
         memmove(buf, buf + 1, --used);
+    }
+    if (h.type == REPLY) {
+        if (paired_mode && deadline && channel == h.channel && h.id == offer_id &&
+                buf[sizeof(h)] == 0x18) {
+            packet_t fragment = {.size = h.length};
+            memcpy(fragment.bytes, buf + sizeof(h), h.length);
+            if (xQueueSend(downlink, &fragment, 0) == pdTRUE) {
+                ESP_ERROR_CHECK(esp_ieee802154_add_pending_addr(short_id, true));
+                expires = esp_timer_get_time() + 15000000;
+            } else {
+                dropped++;
+                cancel_reply();
+            }
+        }
+        used = 0;
         return;
     }
+    memcpy(&ms, buf + sizeof(h), 2);
     used = 0;
+    bool offer = h.type == OFFER || h.type == PEER;
+    if ((!offer && h.type != CONFIGURE) ||
+            h.channel < 11 || h.channel > 25 || h.rssi > 0 || h.rssi < -100 ||
+            (offer ? (!ms || ms == 65535 || !h.us) : (ms && (ms < 10 || ms > 5000)))) {
+        return;
+    }
+    if (h.type == PEER) {
+        if (deadline && h.id == offer_id && ms == pan && channel == h.channel &&
+                (!paired_mode || !memcmp(peer, &h.us, 8))) {
+            if (!paired_mode) {
+                memcpy(peer, &h.us, 8);
+                radio_mode(true);
+            }
+            status(h.id);
+        }
+        return;
+    }
+    if (offer && deadline && h.id == offer_id && ms == pan && channel == h.channel) {
+        deadline = esp_timer_get_time() + 15000000;
+        status(h.id);
+        return;
+    }
+    if (paired_mode) {
+        radio_mode(false);
+    }
     threshold = h.rssi;
     dwell = offer ? 0 : ms;
     deadline = offer ? esp_timer_get_time() + 15000000 : 0;
     if (offer) {
+        offer_id = h.id;
         pan = ms;
         memcpy(name, &h.us, 8);
     }
@@ -191,8 +350,15 @@ void app_main(void)
     usb_serial_jtag_driver_config_t usb = {.rx_buffer_size = 512, .tx_buffer_size = 4096};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     packets = xQueueCreate(32, sizeof(packet_t));
+    downlink = xQueueCreate(32, sizeof(packet_t));
     configASSERT(packets);
+    configASSERT(downlink);
     ESP_ERROR_CHECK(esp_ieee802154_enable());
+    uint8_t mac[8];
+    ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_IEEE802154));
+    for (size_t i = 0; i < 8; i++) {
+        eui[i] = mac[7 - i];
+    }
     // In IDF 5.5.5 this setter also disables both auto-ACK paths and enhanced ACKs.
     ESP_ERROR_CHECK(esp_ieee802154_set_promiscuous(true));
     ESP_ERROR_CHECK(esp_ieee802154_set_txpower(0));
@@ -208,8 +374,32 @@ void app_main(void)
         int64_t now = esp_timer_get_time();
         if (deadline && now >= deadline) {
             deadline = 0;
+            if (paired_mode) {
+                radio_mode(false);
+            }
+        }
+        if (pending_until && (now >= pending_until || (result == 1 && tx[1] == 0x63))) {
+            esp_ieee802154_clear_pending_addr(peer, false);
+            pending_until = 0;
+        }
+        if (expires && now >= expires) {
+            cancel_reply();
         }
         if (result && !busy) {
+            if (tx[1] == 0x61 && expires) {
+                if (result == 1) {
+                    packet_t sent;
+                    xQueueReceive(downlink, &sent, 0);
+                    retries = 0;
+                    if (!uxQueueMessagesWaiting(downlink)) {
+                        cancel_reply();
+                    } else {
+                        expires = now + 15000000;
+                    }
+                } else if (++retries >= 4) {
+                    cancel_reply();
+                }
+            }
             emit((header_t){.type = TX, .id = ++serial_id, .channel = channel,
                             .length = tx[0] - 2, .us = sent_at, .lqi = result}, tx + 1);
             result = 0;
@@ -223,7 +413,9 @@ void app_main(void)
         }
         packet_t p;
         for (int i = 0; i < 8 && xQueueReceive(packets, &p, 0) == pdTRUE; i++) {
-            beacon(&p);
+            if (!handle_packet(&p)) {
+                continue;
+            }
             emit((header_t){.type = RX, .id = ++serial_id, .channel = p.channel,
                             .length = p.size, .us = p.us, .rssi = p.rssi, .lqi = p.lqi}, p.bytes);
         }

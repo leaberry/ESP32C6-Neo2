@@ -22,6 +22,7 @@ def main():
     commands.add_parser("sniff", parents=[sniff])
     offer = commands.add_parser("serve", parents=[sniff], help="Advertise an experimental receiver")
     offer.add_argument("--name", default="NeoLab")
+    offer.add_argument("--peer", type=Path, help="File with the enrolled NEO's 16 hex digits")
     offer.add_argument("--pan", type=lambda v: int(v, 0), default=0x6e32)
     args = cli.parse_args()
     if args.cmd == "replay":
@@ -46,9 +47,15 @@ def main():
     if not -100 <= args.rssi <= 0 or not 1 <= args.seconds <= 3600:
         cli.error("Use RSSI -100 to 0 and duration 1 to 3600 seconds")
     root = args.out or Path("local") / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    peer = None
+    if getattr(args, "peer", None):
+        import re
+        peer = args.peer.read_text(encoding="ascii").strip()
+        if not re.fullmatch("[0-9a-fA-F]{16}", peer) or int(peer, 16) in (0, 2**64 - 1):
+            cli.error("Invalid peer address")
     with serial.Serial(args.port or boards[0], 115200, timeout=.1, write_timeout=1) as port:
         capture.listen(port, args.channel, args.dwell, args.rssi, args.seconds, root, args.action,
-                       getattr(args, "name", None), getattr(args, "pan", None))
+                       getattr(args, "name", None), getattr(args, "pan", None), peer)
 
 
 if __name__ == "__main__":

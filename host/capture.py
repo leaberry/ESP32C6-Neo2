@@ -5,20 +5,25 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import mac, pcap
-from .wire import CONFIGURE, STATUS, RX, OFFER, TX, Decoder, Record
+from . import mac, pcap, saturn
+from .wire import CONFIGURE, STATUS, RX, OFFER, TX, PEER, REPLY, Decoder, Record
 
 
 def utc(us):
     return datetime.fromtimestamp(us / 1e6, timezone.utc).isoformat(timespec="microseconds")
 
 
-def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=None):
+def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=None, peer=None):
     decoder = Decoder()
+    assembler = saturn.Assembler()
+    registered = False
     mid = secrets.randbelow(0xffffffff) + 1
     passive = Record(CONFIGURE, mid, channel, rssi, 0, 0, struct.pack("<H", dwell))
     request = Record(OFFER, mid, channel, rssi, 0, int.from_bytes(name.encode(), "little"),
                      struct.pack("<H", pan)) if name else passive
+    config = request.encode()
+    if peer:
+        config += Record(PEER, mid, channel, rssi, 0, int(peer, 16), request.payload).encode()
     root.mkdir(parents=True, exist_ok=False)
     with (root / "frames.pcap").open("xb") as frames, \
             (root / "events.jsonl").open("x", encoding="utf8") as events:
@@ -42,18 +47,20 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                 if now - start > 6:
                     raise TimeoutError("No configuration reply from NEO receiver")
                 if now - last_send >= .7:
-                    port.write(request.encode())
+                    port.write(config)
                     last_send = now
             elif now - last_status > 4:
                 raise TimeoutError("Receiver heartbeat lost")
             elif now - start >= seconds:
                 break
             elif name and now - last_send >= 6:
-                port.write(request.encode())
+                port.write(config)
                 last_send = now
             for rec in decoder.feed(port.read(min(4096, port.in_waiting or 1))):
                 if offset is None:
                     if rec.kind != STATUS or rec.mid != request.mid:
+                        continue
+                    if rec.lqi != (2 if peer else int(bool(name))):
                         continue
                     if (rec.channel, rec.rssi, rec.status()["dwell_ms"]) != (channel, rssi, dwell):
                         raise ValueError("Receiver rejected configuration")
@@ -67,7 +74,7 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                         raise ConnectionError("Receiver rebooted")
                     status_us = rec.us
                     last_status = time.monotonic()
-                    log(**meta, **rec.status(), active=bool(rec.lqi), serial_errors=decoder.errors)
+                    log(**meta, **rec.status(), mode=rec.lqi, serial_errors=decoder.errors)
                 elif rec.kind in (RX, TX):
                     try:
                         fields = mac.decode(rec.payload)
@@ -79,6 +86,30 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                     elif fields.get("command") != "beacon_request" and not (
                             name and fields.get("dst_pan") == f"{pan:04x}"):
                         log(**meta, other=fields.get("command", fields["frame"]), rssi=rec.rssi)
+                        continue
+                    if fields.get("command") == "association_request":
+                        assembler = saturn.Assembler()
+                        registered = False
+                    if fields["frame"] == "data" and rec.kind == RX:
+                        fragment = bytes.fromhex(fields["body"])
+                        log(**meta, size=len(fragment), prefix=fragment[:8].hex())
+                        try:
+                            complete = assembler.add(fields["src"], fragment, rec.us)
+                            if complete is None:
+                                continue
+                            msg = saturn.Message.parse(complete)
+                            service, transfer = fragment[1], fragment[4]
+                            log(**meta, route=msg.route, size=len(msg.body), service=service,
+                                transfer=transfer, headers=sorted(msg.headers))
+                            if peer and service == 1 and msg.route == "/asdev" and msg.body.startswith(b"{di"):
+                                registered = True
+                                reply = msg.response()
+                                for part in saturn.fragments(reply, service, transfer):
+                                    port.write(Record(REPLY, mid, channel, 0, 0, 0, part).encode())
+                            else:
+                                log(**meta, unsupported=msg.route, registered=registered)
+                        except ValueError as error:
+                            log(**meta, rejected=type(error).__name__)
                         continue
                     if rec.kind == RX or rec.lqi == 1:
                         pcap.append(frames, ts, rec.payload)
