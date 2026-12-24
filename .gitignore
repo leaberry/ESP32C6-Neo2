@@ -1,0 +1,15 @@
+/vendor-private/
+/references/
+/local/
+/firmware/build*/
+/firmware/sdkconfig
+/firmware/sdkconfig.old
+__pycache__/
+*.py[cod]
+*.sqlite*
+*.db
+*.bin
+*.pcap*
+*.jsonl
+*.log
+.venv/
