@@ -1,6 +1,7 @@
 """Experimental local RP adapter for synthetic accounts only."""
 from xml.etree import ElementTree as ET
 from . import results
+from .classroom import account
 
 
 class Practice:
@@ -10,13 +11,14 @@ class Practice:
         self.student = None
         self.session = None
 
-    def handle(self, msg, log):
+    def handle(self, msg, log, root=None):
         body = msg.body
         if not body.startswith(b"<SRQ ") or b"<!" in body or len(body) > 16384:
             log(rp="unexpected envelope")
             return msg.response(code=400)
         try:
-            root = ET.fromstring(body)
+            if root is None:
+                root = ET.fromstring(body)
         except ET.ParseError:
             log(rp="invalid XML")
             return msg.response(code=400)
@@ -32,9 +34,8 @@ class Practice:
         if root.get("aid") == "RP" and task.tag == "OLM" and op == "lg":
             self.student = None
             self.session = None
-            student = {"test1": "1", "test2": "2", "test3": "3"}.get(params.get("u", "").lower())
-            trial = params.get("p1") == "1234"
-            if not student or not trial:
+            student = account(params)
+            if not student:
                 return msg.response(b'<SRP><RP><RES a="dsl"><MSG>Use a local test account</MSG></RES></RP></SRP>')
             self.student = student
             xml = (f'<SRP><RP><RES a="alw" uid="{student}" did="1" csy="1" ut="1" '

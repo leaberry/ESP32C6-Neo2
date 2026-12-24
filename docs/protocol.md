@@ -179,3 +179,37 @@ submission. Both 0xdb9c and 0xfcd0 call the level reader at 0x447c.
 The latter checks for alw at 0xfce4. A nonempty lvl is split into four
 dollar-separated values at 0x4594. The local host has one parent-assigned
 level at a time, so it returns an empty lvl using the branch at 0x457a.
+
+## Classroom services
+
+Responder registers with /setua and uses service 64, /act. A 200 response
+carries an act with an app, title and response. In the Responder image,
+0x7bf2 defines the question fields, 0x7e32 defines the activity fields
+and 0x2798 selects enabled keys. Type b enables A and B. The device sends
+a lower-case letter in the r element. The host keys the first vote by poll
+number and device. It returns a no-response question after recording it.
+
+Reader uses service 65, /rpss. The installed applet logged in with an RP
+request that lacked PRM/APP. The following ART hs request identifies Reader.
+The handler at 0xc60c reads natl and the code at 0xc684 multiplies it by 240.
+The host supplies ten minutes. Following scl and qt, the first iq gets the
+matching title under RES/Q. The second iq selects the language and needs a
+confirmation on RES. For fq, 0xbed0 calls 0xd23c. That function reads spid
+from RES and nq, fq and the QA list from Q. At 0xd78e, the applet finds a
+question by its one-based n and reads q text and a elements with l labels.
+
+Each sr reply must include the next question number in fq. The applet at
+0x99b8 looks for the literal allowed status and then searches for the fq
+attribute without checking for a missing match. A missing number coincided
+with a bus error in multi5. Keep the regression test for each acknowledgment.
+The final sq request receives nc, pc, pcp and p. The comparison at 0x792e
+uses lower-case t for a pass. The host records a single score per session.
+
+KeyWords uses service 67. The applet's table at 0x1d598 includes /auth and
+/sendfile. The login body contains SRQ/KWH with op lg. The transfer routine at
+0xd8ee sets the record length to 0x33a. The Manager archive's KWGateway
+ILessonTransfer.QueryOneDeviceForKWData method locates 21 lesson records
+of 25 bytes each at offset 255, the active count at 781 and zero-based
+indices at 782. KeyWordsLesson maps bytes 21 to 24 of a row to actual WPM,
+errors, target WPM and allowed errors. Retain only recognized test IDs and
+lesson fields. Never log the tk header value or save a raw student record.

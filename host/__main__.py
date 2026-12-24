@@ -4,12 +4,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import capture, mac, pcap
+from .responder import Poll
+from .roster import slots
 
 
 def main():
     cli = argparse.ArgumentParser(prog="neo-receiver")
     commands = cli.add_subparsers(dest="cmd", required=True)
     commands.add_parser("devices")
+    classroom = commands.add_parser("classroom")
+    classroom.add_argument("report", choices=("votes", "reading", "typing"))
+    classroom.add_argument("--peer", type=Path, default=Path("local/peer.txt"))
     enroll = commands.add_parser("enroll")
     enroll.add_argument("events", type=Path)
     enroll.add_argument("--peer", type=Path, default=Path("local/peer.txt"))
@@ -30,7 +35,7 @@ def main():
     sniff.add_argument("--channel", type=int, choices=range(11, 26), default=20)
     sniff.add_argument("--port")
     sniff.add_argument("--dwell", type=int, default=0, help="ms/channel, zero holds one channel")
-    sniff.add_argument("--rssi", type=int, default=-78)
+    sniff.add_argument("--rssi", type=int, help="Minimum dBm, default -96 with roster or -78 without")
     sniff.add_argument("--seconds", type=int, default=3600)
     sniff.add_argument("--out", type=Path)
     sniff.add_argument("--action", default="baseline")
@@ -40,7 +45,14 @@ def main():
     offer.add_argument("--peer", type=Path, help="Roster with one NEO address per line")
     offer.add_argument("--offer-file", type=Path, action="append", help="Offer a short ASCII text via Cmd+O. Repeat for a menu.")
     offer.add_argument("--pan", type=lambda v: int(v, 0), default=0x6e32)
+    offer.add_argument("--poll-id", type=int, default=Poll.number)
+    offer.add_argument("--prompt", default=Poll.prompt, help="Responder A/B question and choices")
     args = cli.parse_args()
+    if args.cmd == "classroom":
+        from .classroom import report
+        for row in report(Path("local"), args.report, slots(args.peer)):
+            print(json.dumps(row))
+        return
     if args.cmd == "enroll":
         from .roster import enroll
         try:
@@ -79,7 +91,6 @@ def main():
         from .inbox import Inbox
         db = Inbox(Path("local/inbox.sqlite"))
         if args.op == "list":
-            from .roster import slots
             for doc in db.list(slots(args.peer)):
                 print(json.dumps(doc))
         else:
@@ -105,6 +116,8 @@ def main():
     if args.cmd == "serve" and (args.dwell or not 0 < args.pan < 65535 or
                                 not args.name.isascii() or not args.name.isalnum() or len(args.name) > 8):
         cli.error("Use a fixed channel, PAN 1 to 65534 and 1 to 8 ASCII letters or digits")
+    if args.rssi is None:
+        args.rssi = -96 if getattr(args, "peer", None) else -78
     if not -100 <= args.rssi <= 0 or not 1 <= args.seconds <= 3600:
         cli.error("Use RSSI -100 to 0 and duration 1 to 3600 seconds")
     root = args.out or Path("local") / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
@@ -125,9 +138,13 @@ def main():
         except (ValueError, OSError) as exc:
             cli.error(str(exc))
     try:
+        poll = Poll(args.poll_id, args.prompt) if args.cmd == "serve" else Poll()
+    except ValueError as exc:
+        cli.error(str(exc))
+    try:
         with serial.Serial(args.port or boards[0], 115200, timeout=.1, write_timeout=1) as port:
             capture.listen(port, args.channel, args.dwell, args.rssi, args.seconds, root, args.action,
-                           getattr(args, "name", None), getattr(args, "pan", None), peer, download)
+                           getattr(args, "name", None), getattr(args, "pan", None), peer, download, poll=poll)
     except KeyboardInterrupt:
         print("Stopped")
 

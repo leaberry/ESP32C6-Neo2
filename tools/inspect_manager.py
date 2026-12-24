@@ -29,8 +29,9 @@ def main(archive):
     with zipfile.ZipFile(archive) as z:
         cab = z.extract("NEOManager3_9_3USPC/Data1.cab", OUT)
     for name in ("renaissance_receiver*", "wirelessupdate.os3kapp", "wirelessfiletransfer.os3kapp",
+                 "responder.os3kapp", "acceleratedreader.os3kapp", "beamer.os3kapp", "keywordswireless.os3kapp",
                  "mathfactsinaflash.os3kapp", "controlpanel.os3kapp", "renaissance_wireless_server*",
-                 "rpgateway*"):
+                 "rpgateway*", "kwgateway.exe"):
         subprocess.run(["expand.exe", cab, "-F:" + name, OUT], check=True, stdout=subprocess.DEVNULL)
     receiver = load("decode-receiver")
     updater = load("decode-neo-modules")

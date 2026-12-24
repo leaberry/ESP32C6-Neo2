@@ -1,11 +1,14 @@
 """Local services for one enrolled NEO."""
-import hashlib
 from pathlib import Path
 import re
 import secrets
 
 from .inbox import Inbox
 from .mathfacts import Practice
+from .classroom import Classroom
+from .roster import device_id
+from .responder import Poll
+from . import keywords
 
 
 def choices(title, items):
@@ -39,8 +42,9 @@ def prepare_menu(paths):
 
 
 class Services:
-    def __init__(self, peer, folder=Path("local"), download=None):
-        self.source = hashlib.sha256(peer.lower().encode()).hexdigest()
+    def __init__(self, peer, folder=Path("local"), download=None, poll=Poll()):
+        self.source = device_id(peer)
+        self.poll = poll
         self.folder = folder
         self.download = download
         self.reset()
@@ -49,15 +53,22 @@ class Services:
         self.session = secrets.token_hex(12)
         self.app = None
         self.practice = Practice(self.folder, self.source)
+        self.classroom = Classroom(self.folder, self.source)
 
     def handle(self, service, transfer, msg, log):
         if service == 65 and msg.route == "/rpss":
-            return self.practice.handle(msg, log)
+            return self.classroom.handle(msg, log, self.practice)
+        if service == 67 and msg.route == "/auth":
+            return self.classroom.handle(msg, log, self.practice)
+        if service == 67 and msg.route == "/sendfile":
+            return keywords.save(self.folder, self.source, msg, log)
         if service == 1 and msg.route == "/asdev" and msg.body.startswith(b"{di"):
             self.reset()
             return msg.response()
         if service == 1 and msg.route == "/setua" and msg.body.startswith(b"{ua"):
-            self.app = "files" if b"Wireless File Transfer" in msg.body else "other"
+            self.app = next((app for label, app in ((b"Wireless File Transfer", "files"),
+                              (b"Responder", "responder"), (b"KeyWords", "keywords"))
+                             if label in msg.body), "other")
             log(app=self.app)
             return msg.response()
         if service == 70 and self.app == "files" and msg.route == "/receivefile":
@@ -87,5 +98,7 @@ class Services:
             finally:
                 db.db.close()
             return response
-        log(unsupported=msg.route)
+        if service == 64 and msg.route == "/act":
+            return self.poll.handle(self.folder, self.source, msg, log)
+        log(unsupported=msg.route, tags=[t.decode() for t in re.findall(rb"\{([a-z]{1,10})", msg.body)[:10]])
         return msg.response(code=501)

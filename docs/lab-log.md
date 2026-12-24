@@ -81,3 +81,17 @@ the host saw mode 3, then registration for slot 2 at 23:13:36 and slot 1 at
 and the first sent ONE. Separate SQLite reads confirmed the three bytes
 and roster match for both rows. These uploads were seconds apart. The
 16-device replay interleaves the fragments of 16 longer documents.
+
+## Classroom trials
+
+| Run (UTC) | Observation |
+| --- | --- |
+| multi1 and multi2 | Responder showed Blue and Green on device 1 and sent B. Reader shut off after login twice on device 2. The owner verified a normal restart and intact files. The host had omitted the inactivity timeout and lost the RP login when Reader asked for its class. |
+| multi3 | The ten-minute timeout and login handoff reached The Red Door. Returning another list for the selected book took the user back to the picker. KeyWords called service 67, /auth. |
+| multi4 | KeyWords added Local 1. Reader accepted the confirmation but immediately tried to score an empty quiz. The host refused the incomplete result. |
+| multi5 | The Q wrapper made questions visible. The first answer arrived, then device 2 reported a bus error. The reply lacked fq. |
+| multi6 | With fq on every acknowledgment, device 2 completed the quiz. SQLite and the screen both showed 3/3 for test2. Uppercase Y produced an incorrect failure message. KeyWords sent 826 bytes on service 67. |
+| multi7 | KeyWords reported completion. The host extracted lesson 17, 48 WPM and 13 errors for test1. These numbers have not been checked against the screen. Poll 42 recorded B on device 2 and A on device 1. The latter needed retries. Some polls reached the -78 dBm cutoff. |
+| multi8 | With a roster, the host now defaults to -96 dBm. Device 1 completed all Reader requests in sequence and saved 3/3 for test1. Its polls were also stronger at -57 to -55 dBm, so this test does not isolate the effect of the lower cutoff. |
+| multi8, second check | The owner confirmed a faster response and a passing score. Beamer sent ONE over infrared from device 1 to device 2. Cmd+Send on device 2 stored those same three bytes under the second roster entry. |
+| full16 | A temporary roster with the two real addresses and 14 synthetic entries reached mode 17 on the C6. There were no serial errors. The regular roster still contains two entries. This run tested configuration only. |

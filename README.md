@@ -91,6 +91,68 @@ The reports read `local/math.sqlite`. Use PowerShell's `Out-File` with
 `-Encoding utf8 -NoClobber` to save JSON or CSV under `local`. Incomplete
 or invalid rows have no score. Only completed rows count.
 
+## Classroom applets
+
+Keep using the local test accounts above. The host stores polls and reading
+results in `local/classroom.sqlite`. The radio remains unencrypted. Use only
+disposable student records.
+
+### Responder 1.2
+
+Use Responder to ask everyone a question at the same time. Start a host with
+a new poll number and a prompt that includes both choices.
+
+```powershell
+.\tools\neo.ps1 serve --port COM3 --peer local/peer.txt --poll-id 43 --prompt "Where did the door appear? A Garden, B Shop"
+```
+
+Open Responder, choose NeoLab, then press A or B and Enter. In a second
+window run `.\tools\neo.ps1 classroom votes`. The first answer counts once
+per device and poll. Reusing a number resumes that poll. Choose a fresh
+number between 1 and 9999 for a new question. Use up to 60 printable ASCII
+characters without braces or backslashes. The default poll is 42, Blue or
+Green. This host supports a single A/B question per run.
+
+### Accelerated Reader 1.2
+
+Read the short prompt in [Story](examples/Story.txt). Sign in with a local
+test account. Choose Reading Practice and look up quiz 1, **The Red Door**.
+The host offers three original questions about the story. The answer key
+is red, garden, overnight. The quiz is local and uses no commercial quiz bank.
+Run `.\tools\neo.ps1 classroom reading` to list completed quizzes. Leaving
+mid-quiz or restarting the host discards unfinished answers.
+
+### KeyWords Wireless 4.0
+
+KeyWords teaches typing. On a NEO with no existing student work, choose
+**Add a student**, select NeoLab and use `test1` with `1234`. Select Local 1
+to start a lesson. The student stays on the NEO. After a test, let the
+NEO finish sending before leaving the applet. The report command is
+`.\tools\neo.ps1 classroom typing`. It lists the latest speed, errors,
+targets and six practice flags per device, student and lesson. The tested
+pre-test appeared as lesson 17. The receiver reads the 826-byte record in
+memory and stores only the local student ID and lesson data.
+
+The teacher command for sending data sends **all** students. Use it only
+on a NEO that contains disposable students. Never use school credentials.
+See [adding students](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=109)
+and [sending results](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=121).
+
+### Beamer 1.01
+
+Beamer transfers text directly between the two NEOs over infrared. The
+stock C6 board has no IrDA transceiver. The receiver can still collect a
+copy using Cmd+Send after the beam.
+
+1. Aim the rear infrared ports at each other within three feet.
+2. In AlphaWord, open disposable text on the sender and an empty file on
+   the other NEO. Save any clipboard contents you need before receiving.
+3. Press **Ctrl+Send** on the sender and **Ctrl+B** on the other NEO.
+   Press Esc if prompted to overwrite work or clipboard data.
+
+See the manufacturer's [AlphaWord commands](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=61)
+and [Beamer notes](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=172).
+
 ## Rebuild and test
 
 The wrappers use the installed ESP-IDF 5.5.5 at `C:\Espressif` and its Python

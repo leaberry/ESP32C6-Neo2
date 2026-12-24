@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import mac, pcap, saturn
 from .roster import validate
+from .responder import Poll
 from .services import Services
 from .wire import CONFIGURE, STATUS, RX, OFFER, TX, PEER, REPLY, Decoder, Record
 
@@ -17,10 +18,10 @@ def utc(us):
 
 
 def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=None, peer=None, download=None,
-           folder=Path("local")):
+           folder=Path("local"), poll=Poll()):
     decoder = Decoder()
     peers = validate(peer) if peer else []
-    clients = {i: Services(p, folder, download) for i, p in enumerate(peers, 1)}
+    clients = {i: Services(p, folder, download, poll) for i, p in enumerate(peers, 1)}
     assemblers = {i: saturn.Assembler() for i in clients}
     mid = secrets.randbelow(0xffffffff) + 1
     passive = Record(CONFIGURE, mid, channel, rssi, 0, 0, struct.pack("<H", dwell))
