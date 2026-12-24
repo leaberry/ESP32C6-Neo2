@@ -4,7 +4,7 @@ import unittest
 
 from host.inbox import Inbox
 from host.saturn import Message
-from host.services import Services, prepare_download
+from host.services import Services, prepare_download, prepare_menu
 
 
 class ServiceTest(unittest.TestCase):
@@ -48,8 +48,16 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.call(70, "/receivefile").route, "404")
         path = self.root / "test.txt"
         path.write_bytes(b"abc\r\n{test}")
-        self.server.download = prepare_download(path)
-        self.assertEqual(self.call(70, "/receivefile").route, "300")
+        other = self.root / "Other.txt"
+        other.write_bytes(b"Second choice")
+        self.server.download = prepare_menu([path, other])
+        menu = self.call(70, "/receivefile")
+        self.assertEqual(menu.route, "300")
+        self.assertIn(b"Other", menu.body)
+        self.assertIn(b"Second choice", self.call(70, "/receivefile", hs="2").body)
+        self.assertEqual(self.call(70, "/receivefile", hs="3").route, "400")
+        with self.assertRaises(ValueError):
+            prepare_menu([path, path])
         body = self.call(70, "/receivefile", hs="1").body
         self.assertEqual(body, b"{nf{bd\\ abc\r\\{test\\}}}")
         path.write_bytes(b"x" * 1201)
@@ -72,3 +80,10 @@ class ServiceTest(unittest.TestCase):
         self.assertNotIn("private", repr(self.events))
         self.assertEqual(self.math("scl", 'uid="1"').route, "401")
         self.assertEqual(self.call(65, "/rpss", b'<!DOCTYPE foo>').route, "400")
+
+    def test_followup(self):
+        self.login()
+        self.assertEqual(self.math("grtw", 'uid="1" cid="1" sid="2"').route, "401")
+        self.assertIn(b'lvl=""', self.math("grtw", 'uid="1" cid="1" sid="1"').body)
+        self.assertEqual(self.math("lk", 'uid="1" cmd="u"').route, "200")
+        self.assertEqual(self.math("grtw", 'uid="1" cid="1" sid="1"').route, "401")

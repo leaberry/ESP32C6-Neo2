@@ -25,7 +25,8 @@ class MathTest(unittest.TestCase):
                 self.assertEqual(response.route, "200")
                 return ET.fromstring(response.body)
             call('<SRQ aid="RP"><OLM op="lg"><PRM u="test1" p1="1234"/></OLM></SRQ>')
-            call('<SRQ aid="MF"><MRT op="ptd"><PRM uid="1" cid="1" sid="1"/></MRT></SRQ>')
+            profile = call('<SRQ aid="MF"><MRT op="ptd"><PRM uid="1" cid="1" sid="1"/></MRT></SRQ>')
+            self.assertEqual(profile.find("./MRT/RES").get("cg"), "90")
             xml = call(f'<SRQ aid="MF"><MRT op="gsd"><PRM uid="1" cid="1" sid="1" lid="{level}" w="P"/></MRT></SRQ>')
             qs = xml.findall("./MRT/RES/ITEMS/Q")
             self.assertEqual(len(qs), 4)
@@ -55,7 +56,9 @@ class MathTest(unittest.TestCase):
                 self.assertEqual(send(finish), "completed")
             with self.assertRaises(ValueError):
                 send(finish.replace("0_1_1_1", "1_1_1_1"))
-            row, = results.results(self.folder, student)
+            row, = results.results(self.folder, student, details=True)
+            self.assertEqual(row["items"][0], dict(number=1, correct=False, milliseconds=2000, answer="2"))
+            self.assertEqual(row["goal"], 1)
             self.assertEqual((row["work"], row["correct"], row["incorrect"], row["elapsed"]),
                              (kind, 3, 1, 4.0))
         self.assertFalse(results.results(self.folder, "3"))

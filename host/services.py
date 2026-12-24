@@ -1,6 +1,7 @@
 """Local services for one enrolled NEO."""
 import hashlib
 from pathlib import Path
+import re
 import secrets
 
 from .inbox import Inbox
@@ -21,6 +22,20 @@ def prepare_download(path):
     for char in "\\{}":
         text = text.replace(char, "\\" + char)
     return br"{nf{bd\ " + text.encode() + b"}}"
+
+
+def prepare_menu(paths):
+    if not 1 <= len(paths) <= 8:
+        raise ValueError("Choose one to eight files")
+    menu = {}
+    seen = set()
+    for index, path in enumerate(paths, 1):
+        title = re.sub(r"[^A-Za-z0-9_. -]", "_", path.stem)[:16].strip()
+        if not title or title.lower() in seen:
+            raise ValueError("Use different names within the first 16 characters")
+        seen.add(title.lower())
+        menu[str(index)] = (title.encode("ascii"), prepare_download(path))
+    return menu
 
 
 class Services:
@@ -49,9 +64,12 @@ class Services:
             if not self.download:
                 return msg.response(code=404)
             if not msg.body and "hs" not in msg.headers:
-                return msg.response(choices(b"Open From", [(1, b"Home")]), 300)
-            if msg.headers.get("hs") == "1" and not msg.body:
-                return msg.response(self.download, 1200)
+                items = [(index, entry[0]) for index, entry in self.download.items()]
+                return msg.response(choices(b"Open From", items), 300)
+            selected = msg.headers.get("hs")
+            if selected in self.download and not msg.body:
+                log(selection=int(selected))
+                return msg.response(self.download[selected][1], 1200)
             return msg.response(code=400)
         if service == 70 and msg.route == "/sendfile" and (self.app == "files" or msg.body):
             if not msg.body and "hs" not in msg.headers:

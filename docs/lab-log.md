@@ -61,3 +61,11 @@ AlphaWord slot on NeoLab. Run times mark the first relevant request.
 | rp10 22:45 | A fresh practice included the sum among three choices but it 1 hid the first operand. The user stopped at that problem. |
 | rp11 22:48 | Host restarted after login but before level selection. No questions sent. |
 | rp12 22:48 | The applet retried pml without an active login. A new login is needed after this interruption. |
+| rp12 22:49:02 | A fresh login with test1 reached Practice with it 3. At 22:49:19 the applet sent a 197-byte final. Four correct flags and four timing values totaling 13 seconds survived a separate database connection and CSV export. |
+| rp12 22:50:18 | The owner saw 4/4 and Local1, then the Practice, Test and Exit menu. The NEO released the lock at 22:50:34. |
+| rp12 22:50:49 | A test2 login with w T in ptd caused grtw. The server lacks that handler. Changed the profile to w P, which presents both options. |
+| rp12 22:51:50 | Log back in as test2 and choose Test on the NEO. The request at 22:52:03 carried T. The final at 22:52:23 showed one wrong answer followed by three correct ones. The times sum to 9.25 seconds. The CSV contains one test for test2. There are no results for test3. |
+| roundtrip 22:54:24 | The owner confirmed the revised 1:30 goal. A perfect test saved at 22:54:37 with 8.75 seconds elapsed. Six grtw requests followed. The NEO showed a connection error after the result committed. |
+| roundtrip 22:56:05 | Open loaded a 152-byte ASCII file with four carriage returns, braces and a backslash. Cmd+Send returned 179 SDML bytes at 22:56:17. The 152 decoded bytes matched the original with SHA-256 `0d4f83a9b900474511894cd5d2958046b906e1bc70e181d4cea45fc9932cc061`. |
+| rp13 22:57:27 | Test2 repeated the test and scored 4/4 in 7.25 seconds against a 90-second goal. The applet accepted the empty grtw level at 22:57:40, requested pml and returned to Type of work. Both previous test results remained in the report. |
+| menu1 22:58:31 | Cmd+O offered Journal and Story. The NEO returned selection 2 and received two fragments. The owner confirmed that Story opened with the red door prompt. |

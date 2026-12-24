@@ -18,7 +18,7 @@ def connect(folder):
         db.execute("PRAGMA synchronous=FULL")
         db.execute("PRAGMA foreign_keys=ON")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version > 2:
+        if version > 3:
             raise ValueError("math database requires newer host")
         with db:
             db.execute("""CREATE TABLE IF NOT EXISTS students(
@@ -40,7 +40,9 @@ def connect(folder):
                 db.execute("""INSERT INTO starts SELECT session,received,payload FROM submissions
                               WHERE payload LIKE 'Y$%'""")
                 db.execute("DELETE FROM submissions WHERE payload LIKE 'Y$%'")
-            db.execute("PRAGMA user_version=2")
+            if version < 3:
+                db.execute("ALTER TABLE students ADD COLUMN goal INTEGER NOT NULL DEFAULT 90")
+            db.execute("PRAGMA user_version=3")
             yield db
     finally:
         db.close()
@@ -49,9 +51,9 @@ def connect(folder):
 def begin(folder, student, device):
     token = secrets.token_hex(8)
     with connect(folder) as db:
-        level, work = db.execute("SELECT level, work FROM students WHERE id=?", (student,)).fetchone()
-        db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?)", (token, student, device, now(), level, work))
-    return token, level, work
+        level, goal = db.execute("SELECT level,goal FROM students WHERE id=?", (student,)).fetchone()
+        db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?)", (token, student, device, now(), level, ""))
+    return token, level, goal
 
 
 def score(payload):
@@ -85,10 +87,17 @@ def save(folder, device, payload):
         if not row or p[3:7] != [row["student"], "1", row["student"], str(row["level"])]:
             raise ValueError("unknown session or student")
         if p[0] == "Y":
+            if p[-1] not in ("P", "T"):
+                raise ValueError("unknown work type")
             db.execute("INSERT OR IGNORE INTO starts VALUES(?,?,?)", (p[2], now(), payload))
+            original, = db.execute("SELECT payload FROM starts WHERE session=?", (p[2],)).fetchone()
+            if original != payload:
+                raise ValueError("conflicting start")
+            db.execute("UPDATE sessions SET work=? WHERE id=?", (p[-1], p[2]))
             return "started"
-        if not db.execute("SELECT 1 FROM starts WHERE session=?", (p[2],)).fetchone():
-            raise ValueError("missing start")
+        start = db.execute("SELECT payload FROM starts WHERE session=?", (p[2],)).fetchone()
+        if not start or start[0].split("$")[-1] != p[-1]:
+            raise ValueError("missing matching start")
         db.execute("""INSERT OR IGNORE INTO submissions(session, received, payload, status)
                    VALUES(?,?,?,?)""", (p[2], now(), payload, "unverified"))
         stored, status = db.execute("SELECT payload,status FROM submissions WHERE session=?", (p[2],)).fetchone()
@@ -99,12 +108,25 @@ def save(folder, device, payload):
     return status
 
 
-def results(folder, student):
+def results(folder, student, details=False):
     with connect(folder) as db:
         for token, payload in db.execute("SELECT session,payload FROM submissions WHERE status='unverified'"):
             index_result(db, token, payload)
-        return [dict(r) for r in db.execute("""
+        rows = []
+        for record in db.execute("""
             SELECT 'test'||s.student AS student, s.level, substr(r.payload,-1) AS work, r.received, r.status,
-                   r.correct, r.incorrect, r.total, r.elapsed
+                   r.correct, r.incorrect, r.total, r.elapsed, r.payload
             FROM sessions s JOIN submissions r ON s.id=r.session
-            WHERE s.student=? ORDER BY r.received""", (student,))]
+            WHERE s.student=? ORDER BY r.received""", (student,)):
+            row = dict(record)
+            fields = row.pop("payload").split("$")
+            row["goal"] = int(fields[17]) if fields[17].isdecimal() and len(fields[17]) <= 4 else None
+            if details and row["status"] == "completed":
+                answers = fields[15].split("_")
+                row["items"] = [
+                    dict(number=i+1, correct=flag == "1", milliseconds=int(ms),
+                         answer=answers[i] if len(answers) == row["total"] else None)
+                    for i, (flag, ms) in enumerate(zip(fields[9].split("_"), fields[10].split("_")))
+                ]
+            rows.append(row)
+        return rows

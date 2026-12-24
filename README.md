@@ -39,14 +39,24 @@ the exact text bytes. The .txt file uses the NeoTools US map and UTF-8 with LF
 line breaks. Export refuses to overwrite a changed file. Keep backups of
 `local` with the host stopped. Git ignores this directory.
 
-To offer a single disposable text, restart the host with an explicit path.
+## Choose a file to open
+
+Restart the host with one `--offer-file` per document. For example, the
+repository includes two short writing prompts.
 
 ```powershell
-.\tools\neo.ps1 serve --port COM3 --peer local/peer.txt --offer-file local/hello.txt
+.\tools\neo.ps1 serve --port COM3 --peer local/peer.txt --offer-file examples/Journal.txt --offer-file examples/Story.txt
 ```
 
-Use an empty AlphaWord slot and Cmd+O. Cancel if asked to overwrite anything.
-Only printable ASCII and line breaks up to 1,200 characters are supported.
+Choose an empty AlphaWord slot first, then press **Cmd+O**. Pick the document
+by name. With one file the NEO opens it automatically. Cancel if asked to
+overwrite anything. With no files offered, the host declines open requests.
+
+Offer up to eight plain text files. Use unique names within the first 16
+characters before the extension. Each file can have up to 1,200 printable
+ASCII characters including line breaks. The host reads the files at startup.
+Restart it to pick up edits. Paths are relative to the repository unless
+you give a full path.
 
 ## Local MathFacts
 
@@ -63,13 +73,15 @@ the NEO cannot resume. A saved start alone does not count as a score.
 
 Use the parent commands in a second window. Assignments apply on the next
 current-level request. Level 1 covers sums up to 8 and level 2 has sums
-over 10. Work is a preference. The report shows what the NEO actually sent,
-with P for practice and T for test. Elapsed time is in seconds.
+over 10. Select Practice or Test on the NEO. The default goal is 90 seconds.
+The optional `--goal` accepts 5 to 300 seconds. Omit it to keep the existing
+goal. The report shows P for practice and T for test. Elapsed time and goal
+are in seconds. Use `--details` to see answers and item times in milliseconds.
 
 ```powershell
-.\tools\neo.ps1 math assign --student test1 --level 1 --work practice
-.\tools\neo.ps1 math assign --student test2 --level 1 --work test
-.\tools\neo.ps1 math results --student test1
+.\tools\neo.ps1 math assign --student test1 --level 1
+.\tools\neo.ps1 math assign --student test2 --level 1 --goal 90
+.\tools\neo.ps1 math results --student test1 --details
 .\tools\neo.ps1 math results --student test2 --format csv
 ```
 

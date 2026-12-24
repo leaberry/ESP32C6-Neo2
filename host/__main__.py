@@ -15,9 +15,10 @@ def main():
     student.add_argument("--student", required=True, choices=("test1", "test2", "test3"))
     report = math.add_parser("results", parents=[student])
     report.add_argument("--format", choices=("json", "csv"), default="json")
+    report.add_argument("--details", action="store_true", help="Include individual answers in JSON")
     assign = math.add_parser("assign", parents=[student])
     assign.add_argument("--level", type=int, choices=(1, 2), required=True)
-    assign.add_argument("--work", choices=("practice", "test"), required=True)
+    assign.add_argument("--goal", type=int, help="Target time in seconds (5 to 300)")
     inbox = commands.add_parser("inbox").add_subparsers(dest="op", required=True)
     inbox.add_parser("list")
     inbox.add_parser("export").add_argument("id", type=int)
@@ -34,7 +35,7 @@ def main():
     offer = commands.add_parser("serve", parents=[sniff], help="Advertise an experimental receiver")
     offer.add_argument("--name", default="NeoLab")
     offer.add_argument("--peer", type=Path, help="File with the enrolled NEO's 16 hex digits")
-    offer.add_argument("--offer-file", type=Path, help="Offer one short ASCII text via Cmd+O")
+    offer.add_argument("--offer-file", type=Path, action="append", help="Offer a short ASCII text via Cmd+O. Repeat for a menu.")
     offer.add_argument("--pan", type=lambda v: int(v, 0), default=0x6e32)
     args = cli.parse_args()
     if args.cmd == "math":
@@ -42,19 +43,24 @@ def main():
         sid = args.student[-1]
         folder = Path("local")
         if args.op == "assign":
+            if args.goal is not None and not 5 <= args.goal <= 300:
+                cli.error("Use 5 to 300 seconds for the time goal")
             with results.connect(folder) as db:
-                db.execute("UPDATE students SET level=?,work=? WHERE id=?",
-                           (args.level, args.work[0].upper(), sid))
-            print(args.student, args.level, args.work)
+                db.execute("UPDATE students SET level=?, goal=coalesce(?,goal) WHERE id=?",
+                           (args.level, args.goal, sid))
+                goal, = db.execute("SELECT goal FROM students WHERE id=?", (sid,)).fetchone()
+            print(args.student, "level", args.level, "goal", goal, "seconds")
         else:
-            rows = results.results(folder, sid)
+            if args.details and args.format != "json":
+                cli.error("--details requires JSON output")
+            rows = results.results(folder, sid, args.details)
             if args.format == "json":
                 print(json.dumps(rows, indent=2))
             else:
                 import csv
                 import sys
                 writer = csv.DictWriter(sys.stdout, fieldnames=(
-                    "student", "level", "work", "received", "status", "correct", "incorrect", "total", "elapsed"),
+                    "student", "level", "work", "received", "status", "correct", "incorrect", "total", "elapsed", "goal"),
                     lineterminator="\n")
                 writer.writeheader()
                 writer.writerows(rows)
@@ -99,10 +105,13 @@ def main():
             cli.error("Invalid peer address")
     download = None
     if getattr(args, "offer_file", None):
-        from .services import prepare_download
+        from .services import prepare_menu
         if not peer:
             cli.error("--offer-file requires --peer")
-        download = prepare_download(args.offer_file)
+        try:
+            download = prepare_menu(args.offer_file)
+        except (ValueError, OSError) as exc:
+            cli.error(str(exc))
     try:
         with serial.Serial(args.port or boards[0], 115200, timeout=.1, write_timeout=1) as port:
             capture.listen(port, args.channel, args.dwell, args.rssi, args.seconds, root, args.action,

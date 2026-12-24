@@ -72,12 +72,13 @@ class Practice:
             return msg.response(xml.encode())
         if params.get("sid") != self.student or params.get("cid") != "1":
             return msg.response(code=401)
-        if op in ("pml", "gpll"):
+        if op in ("pml", "gpll", "grtw"):
+            # A parent assigns one level. The NEO has no queued level to open.
             return msg.response(b'<SRP><MRT><RES a="alw" lvl=""/></MRT></SRP>')
         if op == "ptd":
-            self.session, self.level, self.work = results.begin(self.folder, self.student, self.device)
+            self.session, self.level, goal = results.begin(self.folder, self.student, self.device)
             xml = (f'<SRP><MRT><RES a="alw" sess="{self.session}" ftu="N" sw="1" dop="N" '
-                   f'try="1" cg="1" lid="{self.level}" lc="{self.level}" ld="Addition" ls="1" w="{self.work}" nc="0" '
+                   f'try="1" cg="{goal}" lid="{self.level}" lc="{self.level}" ld="Addition" ls="1" w="P" nc="0" '
                    'ng="4" sec="90" sg="90" mas="N" pp="N" mpp="N" pf="1" ai="1" '
                    'sto="300" ito="60" top="0" k1="1" k2="2" k3="3" tg="1" '
                    'tg1="90" tg2="80" tg3="70" tg4="60" tg5="50"/></MRT></SRP>')

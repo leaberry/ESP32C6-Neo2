@@ -114,6 +114,11 @@ supplies one at startup. The reply uses CR for line breaks. A 200 reply did
 not load any text. The check at 0x5d72 requires internal result 13, which
 0x62b0 maps from SDTP 1200. Run rp7 confirmed this on a real NEO.
 
+The NEO skips the list when there is only one item. In menu1 the host
+offered Journal and Story as items 1 and 2. Selecting Story produced hs
+equal to 2 in the second /receivefile. The host looks up that ID in
+the menu it built at startup and never reads a path from the radio.
+
 ## MathFacts in a Flash RP
 
 The stock applet sends XML on /rpss, service 65. Every row below represents a
@@ -138,6 +143,8 @@ moving the session to index 3. This matters for retries after a host
 restart. The host verifies both the original device and the student IDs.
 It saves the two messages separately and refuses conflicting finals.
 
+For a missing sum use it 3. With it 1 the first operand is blank instead.
+The display routine at 0x10646 maps item types to the hidden term.
 For multiple choice, ck is the one-based index of the right answer in
 d1 through d3. The applet subtracts one at 0x9ff6 and indexes a table of
 15-byte strings. Setting ans alone leaves no valid choice on screen.
@@ -147,3 +154,23 @@ The N message carries these vectors at indices 9 and 10 with underscore
 separators. Index 11 counts attempted problems and 16 gives the question
 count. The last field indicates P or T. The report sums item times in
 seconds. Raw submissions remain available in the private database.
+
+The ptd attribute w and the gsd attribute w have different roles. Setting
+ptd w to T caused the NEO to send grtw before displaying the menu.
+Use P in the ptd reply to get the Practice, Test and
+Exit menu. The NEO then sends the user's actual selection in gsd and ssd.
+In the upper right the applet shows the student's name. Setting the first
+name to Test made the practice screen confusing. The host now uses Local.
+
+At 0xd370 the applet copies the current goal from session offset 0x55
+(cg in the ptd reply) to work offset 0xec. The one-second goal seen during
+the first test came from cg equal to 1. Index 17 of the final submission
+reports the goal in seconds. Index 15 contains the selected answers for
+these addition exercises. Only expose them when their count matches the
+number of problems.
+
+A perfect test within the goal also triggered grtw v1 after the final
+submission. Both 0xdb9c and 0xfcd0 call the level reader at 0x447c.
+The latter checks for alw at 0xfce4. A nonempty lvl is split into four
+dollar-separated values at 0x4594. The local host has one parent-assigned
+level at a time, so it returns an empty lvl using the branch at 0x457a.
