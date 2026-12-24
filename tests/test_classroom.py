@@ -41,6 +41,18 @@ class ClassroomTest(unittest.TestCase):
             self.assertEqual(self.reader("scl", 'uid="1"').route, "401")
             self.assertEqual(self.reader("scl", 'uid="2"', self.one).route, "401")
 
+    def test_shared_login_is_bound_to_one_device(self):
+        login = b'<SRQ aid="RP"><OLM op="lg"><PRM u="test2" p1="1234"/></OLM></SRQ>'
+        self.call(self.two, login)
+        self.call(self.one, login.replace(b"test2", b"test1"))
+        self.reader("hs")
+        self.assertEqual(self.reader("scl", 'uid="2"').route, "200")
+        math = b'<SRQ aid="MF"><MRT op="scl"><PRM uid="1"/></MRT></SRQ>'
+        self.assertIn(b'sid="1"', self.call(self.one, math).body)
+        self.assertEqual(self.call(self.two, math).route, "401")
+        self.one.reset()
+        self.assertEqual(self.reader("scl", 'uid="2"').route, "200")
+
     def test_keywords(self):
         body = b'<SRQ aid="KW"><KWH v="1" op="lg"><PRM u="test1" p1="1234"/></KWH></SRQ>'
         self.assertIn(b'uid="1"', self.call(self.one, body, 67, "/auth").body)
