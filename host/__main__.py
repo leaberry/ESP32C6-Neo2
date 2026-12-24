@@ -23,7 +23,7 @@ def main():
     assign.add_argument("--level", type=int, choices=(1, 2), required=True)
     assign.add_argument("--goal", type=int, help="Target time in seconds (5 to 300)")
     inbox = commands.add_parser("inbox").add_subparsers(dest="op", required=True)
-    inbox.add_parser("list")
+    inbox.add_parser("list").add_argument("--peer", type=Path, default=Path("local/peer.txt"))
     inbox.add_parser("export").add_argument("id", type=int)
     commands.add_parser("replay").add_argument("path", type=Path)
     sniff = argparse.ArgumentParser(add_help=False)
@@ -79,7 +79,8 @@ def main():
         from .inbox import Inbox
         db = Inbox(Path("local/inbox.sqlite"))
         if args.op == "list":
-            for doc in db.list():
+            from .roster import slots
+            for doc in db.list(slots(args.peer)):
                 print(json.dumps(doc))
         else:
             print(db.export(args.id, Path("local/exports")))

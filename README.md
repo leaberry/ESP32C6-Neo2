@@ -17,7 +17,7 @@ Start the host in one window and keep it open during transfers.
 
 The default network is NeoLab on channel 20. The host stops after one hour
 or when you press Ctrl+C. The C6 stops advertising within 15 seconds of losing
-contact. The enrolled address in `local/peer.txt` belongs to the tested NEO.
+contact. The roster in `local/peer.txt` holds up to 16 NEO addresses.
 Keep this file private. Enrollment filters association requests. Short addresses
 can be imitated and the radio traffic is unencrypted. Use disposable text and
 test accounts only.
@@ -32,7 +32,9 @@ Press Enter. You can read the inbox from a second PowerShell window.
 .\tools\neo.ps1 inbox export 3
 ```
 
-Replace 3 with the document ID. The SQLite database in `local/inbox.sqlite`
+Replace 3 with the document ID. The `slot` field identifies the sending NEO
+by roster line. It is null when the device is missing from the roster.
+The SQLite database in `local/inbox.sqlite`
 holds the original message, file bytes, name, source hash, UTC time and SHA-256.
 Exports in `local/exports` use the ID and hash as filenames. The .bin file holds
 the exact text bytes. The .txt file uses the NeoTools US map and UTF-8 with LF
@@ -106,12 +108,34 @@ Only if replacing the C6 firmware, stop the host and verify the port belongs
 to the intended C6 before running `.\tools\idf.ps1 -p COM3 flash`. Flashing
 replaces the application. Leave the NEO firmware alone.
 
-For a fresh enrollment, run `.\tools\neo.ps1 serve --port COM3 --out local/enroll`
-without a peer. Search for and select NeoLab on the intended NEO. The connection
-will time out. Stop the host and inspect `local/enroll/events.jsonl` for
-`association_request`. Only if the source is unambiguous, save the 16 hex
-digits from `src` in a plain ASCII peer file and start the host with that file.
-Choose a fresh output directory for each enrollment run.
+## Add another NEO
+
+Keep the roster in order. Each line assigns a radio address from 1 to 16.
+The address identifies a device. A child can use the same account on either
+NEO. The host keeps separate sessions and reply queues for each device.
+
+Stop the running host. Leave all but the new NEO idle and start a short
+discovery window. Use a fresh directory for each attempt.
+
+```powershell
+.\tools\neo.ps1 serve --port COM3 --out local/enroll3 --seconds 45
+```
+
+On the new NEO, choose Control Panel, Search for Networks, then NeoLab.
+The connection times out because the C6 only advertises during this step.
+Once the window closes, run the following commands.
+
+```powershell
+.\tools\neo.ps1 enroll local/enroll3/events.jsonl
+.\tools\neo.ps1 serve --port COM3 --peer local/peer.txt
+```
+
+The first command adds one new device and refuses ambiguous captures.
+Check the reported device number, then select NeoLab again on the new NEO.
+Repeat with another directory for the next device. To offer files at the
+same time, add the `--offer-file` options shown above.
+
+## Inspect a capture
 
 For passive capture, use `.\tools\neo.ps1 sniff --port COM3 --channel 20 --seconds 60`.
 Add `--dwell 31` to cycle channels 11 through 25. Replay the saved MAC commands

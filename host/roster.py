@@ -1,6 +1,17 @@
 """One EUI per line. Line numbers are permanent short addresses."""
+import hashlib
 import json
 import re
+
+
+def device_id(peer):
+    return hashlib.sha256(peer.lower().encode()).hexdigest()
+
+
+def slots(path):
+    if not path.exists():
+        return {}
+    return {device_id(p): i for i, p in enumerate(validate(path.read_text(encoding="ascii")), 1)}
 
 
 def validate(entries):

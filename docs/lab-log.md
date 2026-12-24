@@ -69,3 +69,15 @@ AlphaWord slot on NeoLab. Run times mark the first relevant request.
 | roundtrip 22:56:05 | Open loaded a 152-byte ASCII file with four carriage returns, braces and a backslash. Cmd+Send returned 179 SDML bytes at 22:56:17. The 152 decoded bytes matched the original with SHA-256 `0d4f83a9b900474511894cd5d2958046b906e1bc70e181d4cea45fc9932cc061`. |
 | rp13 22:57:27 | Test2 repeated the test and scored 4/4 in 7.25 seconds against a 90-second goal. The applet accepted the empty grtw level at 22:57:40, requested pml and returned to Type of work. Both previous test results remained in the report. |
 | menu1 22:58:31 | Cmd+O offered Journal and Story. The NEO returned selection 2 and received two fragments. The owner confirmed that Story opened with the red door prompt. |
+
+## Two NEOs on one C6
+
+Firmware F uses IDF 5.5.5. The C6 reported ELF prefix e95fcf81. The application
+SHA-256 is `7e5bf302c620c081f74883076fd0bfc6e6ab788e60ea8ee84424490adf40aad1`.
+
+In enroll2, the second NEO requested association at 23:12:50 UTC. In multi1,
+the host saw mode 3, then registration for slot 2 at 23:13:36 and slot 1 at
+23:14:22. Both uploads used transfer number 5. The second device sent TWO
+and the first sent ONE. Separate SQLite reads confirmed the three bytes
+and roster match for both rows. These uploads were seconds apart. The
+16-device replay interleaves the fragments of 16 longer documents.

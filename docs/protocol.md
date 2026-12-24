@@ -16,6 +16,8 @@ configuration reply. Use device times to compare packets within a run.
 | 3 | Received MAC frame without length or FCS. |
 | 4 | Discovery offer. The timestamp slot holds up to eight ASCII name bytes, padded with zeros. Body holds the PAN ID. Renew within 15 seconds. |
 | 5 | Transmitted MAC frame. Timestamp records submission. LQI 1 means TX completion, 2 plus driver error means failure, 255 means immediate rejection. |
+| 6 | Register one EUI in the timestamp field. LQI is the roster line number. Send in ascending order after kind 4 with the same ID and PAN. |
+| 7 | Queue one fragment for the short address in LQI. The ID must match the current offer. |
 
 IDF 5.5.5 replaces the last two PHY bytes with receive metadata. Omit both
 from the capture. PCAP uses link type 230. JSONL preserves channel, timing
@@ -50,9 +52,12 @@ After selecting NeoLab, the NEO sends a 23 c8 association request to PAN 6e32,
 short address 0000. Its source PAN is ffff and capability byte is 80.
 Only an enrolled EUI can receive a response. The host sends kind 6 with the
 offer ID and PAN, using the timestamp slot for that EUI (little endian).
-Status mode 2 confirms that the C6 enabled address filtering, the pending
-table and automatic ACK. In discovery-only mode it transmits beacons on
-request and leaves automatic ACK disabled.
+Status mode 0 means passive listening. Mode 1 advertises without automatic
+ACK. Modes 2 through 17 indicate one through 16 configured addresses with
+filtering, the pending table and automatic ACK enabled. The host waits for
+the exact count. For kinds 6 and 7, slot zero aliases the first device for
+older hosts. Each slot has a separate 32-fragment queue, pending timer,
+retry count, assembler and application session.
 
 In join2, the NEO polled after 987 ms. The response used 63 cc, compressed
 PAN and two extended addresses. Payload 02 01 00 00 assigns short address

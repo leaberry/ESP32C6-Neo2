@@ -108,9 +108,13 @@ class Inbox:
                 raise ValueError("transaction changed during retry")
         return row["id"]
 
-    def list(self):
-        for row in self.db.execute("SELECT id,received,name,length(content) AS bytes,sha256 FROM documents ORDER BY id"):
-            yield dict(row) | {"name": row["name"].decode("ascii", "replace")}
+    def list(self, slots=None):
+        for row in self.db.execute("""SELECT id,source,received,name,length(content) AS bytes,sha256
+                                     FROM documents ORDER BY id"""):
+            item = dict(row)
+            item["slot"] = (slots or {}).get(item.pop("source"))
+            item["name"] = item["name"].decode("ascii", "replace")
+            yield item
 
     def export(self, doc_id, folder):
         row = self.db.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()

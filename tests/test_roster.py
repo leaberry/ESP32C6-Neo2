@@ -4,7 +4,7 @@ import unittest
 
 from host.capture import listen
 from host.inbox import Inbox
-from host.roster import validate, enroll
+from host.roster import validate, enroll, slots
 from host.saturn import fragments, Message
 from host.simulator import ReplayPort
 from host.wire import RX, Record
@@ -44,6 +44,11 @@ class RosterTests(unittest.TestCase):
                 rows = db.db.execute("SELECT source,content FROM documents ORDER BY id").fetchall()
                 self.assertEqual(len(set(r[0] for r in rows)), 16)
                 self.assertEqual([r[1] for r in rows], [bytes([n])*350 for n in range(65,81)])
+                path = folder / "peers"
+                path.write_text("\n".join(peers))
+                docs = list(db.list(slots(path)))
+                self.assertEqual([d["slot"] for d in docs], list(range(1, 17)))
+                self.assertTrue(all("source" not in d for d in docs))
             finally:
                 db.db.close()
 
