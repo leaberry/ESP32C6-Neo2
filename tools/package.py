@@ -14,7 +14,7 @@ SETUP = ("host/__init__.py", "host/board.py", "host/roster.py", "host/archive.py
          "host/migrate.py", "host/littlefs.py", "tools/wifi.ps1", "README.md",
          "docs/receiver.md", "docs/classroom.md", "docs/build.md", "docs/evidence.md",
          "docs/lab-log.md", "docs/protocol.md", "docs/status.md", "docs/usb-host.md",
-         "examples/Story.txt", "docs/screenshots/files.png",
+         "examples/Story.txt", "docs/screenshots/writing-shelf.png",
          "docs/screenshots/progress.png")
 FLASH = """NeoLab {version} for ESP32-C6 with {size} MB flash and native USB
 

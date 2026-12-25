@@ -34,7 +34,7 @@ class ReleaseTests(unittest.TestCase):
                         self.assertEqual((folder / name).read_bytes(), expected)
                         self.assertIn(f"{hashlib.sha256(expected).hexdigest()}  {name}", checks)
                     for path in ("host/littlefs.py", "host/migrate.py", "host/board.py",
-                                 "tools/wifi.ps1", "docs/receiver.md", "docs/screenshots/files.png"):
+                                 "tools/wifi.ps1", "docs/receiver.md", "docs/screenshots/writing-shelf.png"):
                         self.assertIn(path, z.namelist())
                     self.assertFalse(any(n.startswith(("local/", "vendor-private/", "references/"))
                                          for n in z.namelist()))

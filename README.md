@@ -2,7 +2,7 @@
 
 NeoLab turns an ESP32-C6 into a wireless receiver for AlphaSmart NEO 2s. Send writing to the NEOs, collect files, assign math practice and review scores in a browser. The receiver stores everything locally and runs on USB power. You can leave the computer off.
 
-![The NeoLab writing shelf with two published texts and a draft](docs/screenshots/files.png)
+![NeoLab's writing shelf showing Journal, Story and Hello with their character counts and published status](docs/screenshots/writing-shelf.png)
 
 ## Install on an 8 MB ESP32-C6
 
