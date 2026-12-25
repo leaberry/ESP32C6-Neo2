@@ -225,7 +225,9 @@ The receiver checks the SDTP length before dispatch and echoes ri in the reply.
 The dashboard uses GET /state for settings and roster status, GET /history
 for a streamed array of records and POST /change for edits. All three require
 the X-NeoLab header set to 1. The root page and API accept the board's own
-IPv4 address as Host. Wi-Fi admission controls access to the dashboard.
+IPv4 address as Host. Home mode also accepts its DHCP hostname and requires
+HTTP Basic authentication as admin. The dashboard password is generated
+separately from the private access point password.
 
 GET / includes a snapshot of /state encoded as base64 inside a plain text
 script element. This keeps the browser from interpreting a file's text as
@@ -262,6 +264,28 @@ address. With a phone connected, the receiver switches to medium priority
 for 10 ms of NEO reception followed by 9 ms for Wi-Fi. A recognized NEO
 packet extends listening by 220 ms for the next fragment. A new HTTP
 connection or request gives Wi-Fi up to 550 ms once the NEO burst ends.
+
+This timing applies to the private setup AP. In home mode the C6 is a
+Wi-Fi station. The NEO radio listens continuously at low priority with
+ESP-IDF arbitration. NEO reception pauses during network transitions.
+
+The settings partition holds the home profile and admin password in a
+separate Wi-Fi namespace. The driver uses RAM for its working configuration.
+Boot and reconnection use a 20-second deadline that includes DHCP. The
+receiver replaces the saved profile only after a successful join. Failure
+starts a scan, stops station mode and brings up the private access point.
+The access point and home station never run simultaneously.
+
+Only the private access point offers GET and POST /wifi, both with the
+X-NeoLab header. GET supplies the scanned network list, dashboard password,
+hostname, failure message and presence of a saved profile. POST accepts
+a candidate or a request to retry the saved profile. The home passphrase
+is never returned. Keep setup traffic private.
+
+USB ADDRESS returns the current mode and IPv4 address. ADMIN and SETTINGS
+are private setup commands. JOIN takes a JSON object containing ssid and
+password, or a retry or setup flag. Do not log these commands. The Wi-Fi
+scan and credentials are absent from STATE, history and site exports.
 
 USB command RADIO reports counters since boot. Searches count beacon replies
 attempted, associations count requests, polls count data requests and

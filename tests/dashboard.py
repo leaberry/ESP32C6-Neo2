@@ -20,6 +20,9 @@ const changes=[],downloads=[],calls=[]
 window.fetch=async(url,opts)=>{
  calls.push(url)
  if(opts.headers['X-NeoLab']!=='1')throw Error('Missing request header')
+ if(url==='/wifi'&&!opts.body)return {ok:true,json:async()=>({
+  hostname:'NeoLab-test',networks:['Wi-Fi & Co','"><img src=x>'],admin:'synthetic',saved:true,error:''
+ })}
  if(opts.body){
   const change=JSON.parse(opts.body)
   changes.push(change)
@@ -101,6 +104,21 @@ async function exercise(){
  await tick()
  equal(changes.at(-1).id,1)
  equal(changes.at(-1).create,true)
+ equal(document.querySelector('[data-go=wifi]'),null)
+ initial.wifi_mode='setup'
+ await reload()
+ choose('wifi',0)
+ await tick()
+ equal($('nearby').options[0].value,'Wi-Fi & Co')
+ equal($('modal').querySelector('img'),null)
+ equal($('f-password').type,'password')
+ $('wifi-name').value='Test network'
+ $('f-password').value='synthetic'
+ document.querySelector('button[type="submit"]').click()
+ await tick()
+ equal(calls.at(-1),'/wifi')
+ equal(changes.at(-1),{ssid:'Test network',password:'synthetic'})
+ equal($('modal').querySelector('h2').textContent,'Joining Wi-Fi…')
  document.body.textContent='DASHBOARD_OK'
 }
 exercise().catch(e=>document.body.textContent='FAILED '+e.message)
@@ -125,7 +143,7 @@ def run(browser):
         if b"<body>DASHBOARD_OK</body>" not in p.stdout:
             html = p.stdout.decode(errors="replace").split("<body>")[-1]
             raise RuntimeError(html.split('<main id="main">')[-1][:300])
-    print("Dashboard forms, tabs, file downloads and site export passed")
+    print("Dashboard forms, Wi-Fi setup, tabs, file downloads and site export passed")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 #include "site.h"
+#include "network.h"
 #include "esp_http_server.h"
 #include "esp_wifi.h"
 #include "esp_mac.h"
@@ -32,7 +33,7 @@ static void web_activity(void)
 // the payload or retain client addresses. lwIP continues handling each packet.
 static u8_t count_attempt(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *src)
 {
-    if (!ip4_addr_isany_val(*ip_2_ip4(src)) && !ip_addr_cmp(src, &pcb->local_ip)) {
+    if (network_mode() == NET_SETUP && !ip_addr_cmp(src, &pcb->local_ip)) {
         unsigned tcp = (pbuf_get_at(p, 0) & 15) * 4;
         if (tcp >= 20 && p->tot_len >= tcp + 20 && (pbuf_get_at(p, tcp + 13) & 0x12) == 2) {
             unsigned port = pbuf_get_at(p, tcp + 2) * 256 + pbuf_get_at(p, tcp + 3);
@@ -117,6 +118,7 @@ static char *snapshot(uint32_t *last)
     cJSON_AddNumberToObject(s, "uptime", esp_timer_get_time() / 1000000);
     cJSON_AddNumberToObject(s, "views", page_views);
     cJSON_AddNumberToObject(s, "load_ms", load_ms);
+    cJSON_AddStringToObject(s, "wifi_mode", network_label());
     site_unlock();
     char *json = cJSON_PrintUnformatted(s);
     cJSON_Delete(s);
@@ -147,16 +149,46 @@ static esp_err_t dashboard(httpd_req_t *req)
     return ok ? httpd_resp_send_chunk(req, NULL, 0) : ESP_FAIL;
 }
 
+static void authorization(char *output, size_t capacity)
+{
+    char pair[40];
+    size_t n;
+    snprintf(pair, sizeof(pair), "admin:%s", network_admin());
+    strcpy(output, "Basic ");
+    ESP_ERROR_CHECK(mbedtls_base64_encode((unsigned char *)output + 6, capacity - 6, &n,
+                                         (unsigned char *)pair, strlen(pair)));
+}
+
 static esp_err_t web(httpd_req_t *req)
 {
     http_requests++;
-    char host[48];
-    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
-        (strcmp(host, "192.168.4.1") && strcmp(host, "192.168.4.1:80")))
-        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Open http://192.168.4.1");
+    char host[64], ip[16];
+    net_mode_t mode = network_mode();
+    network_address(ip, sizeof(ip));
+    if (!ip[0] || mode == NET_JOINING || mode != network_mode()) {
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_sendstr(req, "Changing networks");
+    }
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK)
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Use the receiver address");
+    char *port = strchr(host, ':');
+    if (port && !strcmp(port, ":80"))
+        *port = 0;
+    if (strcmp(host, ip) && (mode != NET_HOME || strcasecmp(host, network_hostname())))
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Use the receiver address");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    if (mode == NET_HOME) {
+        char expected[64], supplied[64];
+        authorization(expected, sizeof(expected));
+        if (httpd_req_get_hdr_value_str(req, "Authorization", supplied, sizeof(supplied)) != ESP_OK ||
+            strcmp(expected, supplied)) {
+            httpd_resp_set_status(req, "401 Unauthorized");
+            httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"NeoLab\"");
+            return httpd_resp_sendstr(req, "Sign in as admin using the dashboard password.");
+        }
+    }
     web_activity();
     if (!strcmp(req->uri, "/")) {
         site_lock();
@@ -168,6 +200,17 @@ static esp_err_t web(httpd_req_t *req)
     if (httpd_req_get_hdr_value_str(req, "X-NeoLab", header, sizeof(header)) || strcmp(header, "1"))
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Use the dashboard");
     httpd_resp_set_type(req, "application/json");
+    bool setup = !strcmp(req->uri, "/wifi");
+    if (setup && mode != NET_SETUP)
+        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Use setup Wi-Fi or USB");
+    if (setup && req->method == HTTP_GET) {
+        char *details = network_setup_info();
+        if (!details)
+            return ESP_FAIL;
+        esp_err_t result = httpd_resp_sendstr(req, details);
+        free(details);
+        return result;
+    }
     if (req->method == HTTP_POST) {
         if (!req->content_len || req->content_len > 4096)
             return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid size");
@@ -181,6 +224,14 @@ static esp_err_t web(httpd_req_t *req)
         }
         buf[used] = 0;
         cJSON *cmd = cJSON_Parse(buf);
+        memset(buf, 0, used);
+        if (setup) {
+            const char *err = network_configure(cmd);
+            cJSON_Delete(cmd);
+            if (err)
+                return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err);
+            return httpd_resp_sendstr(req, "{}");
+        }
         site_lock();
         const char *err = change(cmd);
         cJSON *ms = cJSON_GetObjectItemCaseSensitive(cmd, "load_ms");
@@ -249,14 +300,7 @@ void portal_start(void)
     uint32_t mask;
     ESP_ERROR_CHECK(esp_wifi_get_event_mask(&mask));
     ESP_ERROR_CHECK(esp_wifi_set_event_mask(mask & ~WIFI_EVENT_MASK_AP_PROBEREQRECVED));
-    wifi_config_t ap = {.ap = {.channel = 1, .max_connection = 3, .authmode = WIFI_AUTH_WPA2_PSK,
-                               .ssid_hidden = 0, .beacon_interval = 100}};
-    strcpy((char *)ap.ap.ssid, ssid);
-    ap.ap.ssid_len = strlen(ssid);
-    strcpy((char *)ap.ap.password, cfg.password);
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
-    ESP_ERROR_CHECK(esp_wifi_start());
+    network_start(ssid);
     tcpip_callback_wait(start_counter, NULL);
     httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
     conf.stack_size = 8192;
@@ -266,9 +310,9 @@ void portal_start(void)
     conf.lru_purge_enable = true;
     httpd_handle_t server = NULL;
     ESP_ERROR_CHECK(httpd_start(&server, &conf));
-    const char *routes[] = {"/", "/state", "/history", "/change"};
-    for (int i = 0; i < 4; i++) {
-        httpd_uri_t u = {.uri = routes[i], .method = i == 3 ? HTTP_POST : HTTP_GET, .handler = web};
+    const char *routes[] = {"/", "/state", "/history", "/change", "/wifi", "/wifi"};
+    for (int i = 0; i < 6; i++) {
+        httpd_uri_t u = {.uri = routes[i], .method = i == 3 || i == 5 ? HTTP_POST : HTTP_GET, .handler = web};
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &u));
     }
 }
@@ -288,14 +332,20 @@ static void send_usb(const char *s)
 static bool check_http(void)
 {
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(80)};
-    addr.sin_addr.s_addr = inet_addr("192.168.4.1");
+    char ip[16], auth[64], req[256];
+    network_address(ip, sizeof(ip));
+    if (!ip[0])
+        return false;
+    addr.sin_addr.s_addr = inet_addr(ip);
     int sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock < 0)
         return false;
     const struct timeval timeout = {.tv_sec = 2};
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    const char *req = "GET /state HTTP/1.1\r\nHost: 192.168.4.1\r\nX-NeoLab: 1\r\nConnection: close\r\n\r\n";
+    authorization(auth, sizeof(auth));
+    snprintf(req, sizeof(req), "GET /state HTTP/1.1\r\nHost: %s\r\nAuthorization: %s\r\n"
+             "X-NeoLab: 1\r\nConnection: close\r\n\r\n", ip, auth);
     bool ok = false;
     if (!connect(sock, (struct sockaddr *)&addr, sizeof(addr)) &&
         send(sock, req, strlen(req), 0) == strlen(req)) {
@@ -322,6 +372,24 @@ static void console(char *line)
         send_usb(ssid);
         send_usb(" ");
         send_usb(cfg.password);
+    } else if (!strcmp(line, "ADMIN")) {
+        send_usb(network_admin());
+    } else if (!strcmp(line, "ADDRESS")) {
+        char ip[16], result[100];
+        network_address(ip, sizeof(ip));
+        snprintf(result, sizeof(result), "%s %s", network_label(), ip);
+        send_usb(result);
+    } else if (!strcmp(line, "SETTINGS")) {
+        char *details = network_setup_info();
+        if (details) {
+            send_usb(details);
+            free(details);
+        }
+    } else if (!strncmp(line, "JOIN ", 5)) {
+        cJSON *cmd = cJSON_Parse(line + 5);
+        const char *err = network_configure(cmd);
+        cJSON_Delete(cmd);
+        send_usb(err ? err : "OK");
     } else if (!strcmp(line, "STATE")) {
         uint32_t last;
         char *s = snapshot(&last);
@@ -367,6 +435,14 @@ static void console(char *line)
         radio_report(buf, sizeof(buf));
         send_usb(buf);
     } else if (!strcmp(line, "CHECK")) {
+        if (network_mode() != NET_SETUP) {
+            char ip[16], result[120];
+            network_address(ip, sizeof(ip));
+            snprintf(result, sizeof(result), "Wi-Fi %s %s, HTTP %s\n", network_label(), ip,
+                     check_http() ? "OK" : "unavailable");
+            send_usb(result);
+            return;
+        }
         wifi_sta_list_t stations = {0};
         esp_wifi_ap_get_sta_list(&stations);
         wifi_config_t ap = {0};
@@ -433,6 +509,7 @@ void usb_poll(void)
             if (pos && pos < sizeof(line)) {
                 line[pos] = 0;
                 console(line);
+                memset(line, 0, pos);
             }
             pos = 0;
         } else if (pos < sizeof(line))

@@ -12,6 +12,7 @@
 #include "nvs_flash.h"
 #ifdef NEOLAB_STANDALONE
 #include "site.h"
+#include "network.h"
 #include "esp_coexist.h"
 #include <stdio.h>
 static unsigned searches, associations, polls, fragments, sent, failed, last_error;
@@ -237,7 +238,8 @@ static void share_radio(int64_t now)
     }
     bool connected = phone_connected();
     bool pause;
-    if (wifi_window()) pause = true;
+    if (wifi_window() || network_mode() == NET_JOINING) pause = true;
+    else if (network_mode() == NET_HOME) pause = false;
     else if (now < native_until || now < listen_until || now < exclusive_until) pause = false;
     else if (web_active()) pause = true;
     else if (now < next_switch) return;
@@ -248,7 +250,7 @@ static void share_radio(int64_t now)
         next_switch = now + (connected ? wifi_ms : 29) * 1000;
     } else {
         esp_ieee802154_coex_config_t config = esp_ieee802154_get_coex_config();
-        config.txrx = now < native_until ? IEEE802154_LOW :
+        config.txrx = network_mode() == NET_HOME || now < native_until ? IEEE802154_LOW :
                       now < boost_until ? IEEE802154_HIGH :
                       connected ? IEEE802154_MIDDLE : IEEE802154_LOW;
         esp_ieee802154_set_coex_config(config);

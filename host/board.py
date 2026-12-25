@@ -58,7 +58,7 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--port")
     cli.add_argument("action", choices=("access", "status", "pair", "export", "clock", "check",
-                                       "wifi-only", "radio", "web", "native"))
+                                       "wifi-only", "radio", "web", "native", "address", "setup-ap"))
     cli.add_argument("--peer", type=Path, default=Path("local/peer.txt"))
     cli.add_argument("--out", type=Path)
     args = cli.parse_args()
@@ -71,7 +71,13 @@ def main():
         port.reset_input_buffer()
         if args.action == "access":
             wifi, password = request(port, "ACCESS").split()
-            print("Network", wifi, "\nPassword", password, "\nOpen http://192.168.4.1/")
+            print("Setup network", wifi, "\nSetup password", password, "\nSetup http://192.168.4.1/")
+            print("Home dashboard username admin\nDashboard password", request(port, "ADMIN"))
+            print("Current network mode and address", request(port, "ADDRESS"))
+        elif args.action == "address":
+            print(request(port, "ADDRESS"))
+        elif args.action == "setup-ap":
+            print(request(port, 'JOIN {"setup":true}'))
         elif args.action == "pair":
             peers = validate(args.peer.read_text(encoding="ascii"))
             for p in peers:

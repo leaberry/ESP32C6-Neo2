@@ -214,3 +214,28 @@ these trials.
 The onboard HTTP check passed in all three modes. These measurements isolate
 the receive policy with the C6 acting as an access point. They do not measure
 Wi-Fi station mode or establish the cause of a separate phone failure.
+
+## Home network and fallback
+
+Application SHA-256
+`9f3175292a488fd1a5f476e2c3c1c62d8522b94d1fd262062d479cd9836ff754`
+preserved the existing classroom and started its protected setup network
+without a saved home profile. The Realtek adapter opened the dashboard and
+retrieved the network list. The receiver rejected an invalid password length.
+A request to join an intentionally unavailable network returned the receiver
+to setup with no saved profile. The adapter rejoined and loaded Files and
+history again.
+
+The owner entered home Wi-Fi settings in the Windows USB dialog. The C6
+received a DHCP address and switched to station mode. From the PC, requests
+without authentication for the page, settings and history returned 401.
+Authenticated GET and POST requests to /wifi returned 403 in home mode.
+The authenticated dashboard, clock update, state and history returned 200.
+The owner confirmed browser access. The browser reported 57 ms to the first
+render. The C6 reported traffic from a third NEO and a successful /setua
+reply after a missed acknowledgment.
+
+After a hardware reset the C6 rejoined without user input. The site, files,
+student settings and existing records matched the pre-upgrade export. The
+unavailable-network trial tested fallback during setup. We did not take the
+home router offline during operation.

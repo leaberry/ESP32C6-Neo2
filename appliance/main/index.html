@@ -116,12 +116,15 @@ function render(){
  grid([card('<div>'+tag('Poll '+site.poll,'mark')+'</div><h2>'+esc(site.prompt)+'</h2>'+summary([1,2].map(n=>[site.devices.filter(d=>d.vote===n).length,'voted '+(n===1?'A':'B')]))),
  card('<div>'+tag('Reading Practice')+'</div><h2>The Red Door</h2><p>Read Story on the writing shelf. Open Accelerated Reader and enter quiz 1. Two correct answers out of three earn a pass.</p>')])+
  table(['NEO','Current vote','Last request'],site.devices.map(d=>[d.slot,['Waiting','A','B'][d.vote],d.age<0?'No activity':d.age+'s ago']))
- if(tab===5)html=title('Receiver','Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+
+ if(tab===5)html=title('Receiver',site.wifi_mode==='home'?'Connected through your home network. Use USB to change Wi-Fi.':'Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+
  grid([card('<h2>'+esc(site.site)+'</h2><p>NEO network · '+esc(site.network)+'<br>Radio channel · 20<br>Paired devices · '+site.devices.length+' / 16</p><footer>'+button('Pair a NEO','pair')+'</footer>'),
  card('<h2>Storage</h2><p>'+fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+(site.last-(site.removed||0))+' records saved on flash</p><small>Export a copy regularly. Exports omit passwords, PINs and device addresses.</small>')])+
  (site.pairing?'<div class="summary">Pairing is open. On one NEO, search for networks and select '+esc(site.network)+'. Refresh to check enrollment.</div>':'')+
  table(['Device','Last contact'],site.devices.map(d=>['NEO '+d.slot,d.age<0?'No activity':d.age+'s ago']))+
  '<p style="margin-top:16px">Last request · '+esc(site.status||'None since startup')+'</p>'
+ if(site.wifi_mode==='setup'&&(tab===0||tab===5)){
+  html='<div class="summary row"><span><b>Wi-Fi setup</b><br>Join your home network or keep using this private access point.</span>'+button('Set up Wi-Fi','wifi',0,'')+'</div>'+html
+ }
  $('main').innerHTML=html
  if(tab===3){$('filter').onchange=progress;progress()}
 }
@@ -165,6 +168,35 @@ function form(op,id,h,content,submit='Save',extra={}){
  }
  m.showModal()
 }
+async function configureWifi(){
+ const m=$('modal')
+ m.innerHTML='<h2>Home Wi-Fi</h2><p>Loading the network list…</p>'+button('Cancel','close')
+ m.showModal()
+ try{
+  const info=await api('/wifi')
+  if(!m.open)return
+  m.innerHTML='<form><h2>Home Wi-Fi</h2><p>Choose a 2.4 GHz network or type its name. Use WPA2 or WPA3 Personal.</p>'+
+   '<p id="error" role="alert">'+esc(info.error)+'</p>'+
+   '<label for="wifi-name">Network name</label><input id="wifi-name" name="ssid" list="nearby" maxlength="32" required autocomplete="off">'+
+   '<datalist id="nearby">'+info.networks.map(n=>'<option value="'+esc(n)+'"></option>').join('')+'</datalist>'+
+   field('password','Wi-Fi password','','type="password" minlength="8" maxlength="63" required autocomplete="off"')+
+   '<div class="summary"><div>Save this dashboard login before joining.<br>Username <strong>admin</strong><br>Password <code>'+esc(info.admin)+'</code></div></div>'+
+   '<p>After setup, return to home Wi-Fi. Find <strong>'+esc(info.hostname)+'</strong> in your router’s clients and open its IP address using HTTP. If setup fails, reconnect to this access point.</p>'+
+   '<div class="row actions">'+button('Cancel','close')+(info.saved?'<button type="button" id="retry" class="light">Retry saved</button>':'')+'<button type="submit">Join network</button></div></form>'
+  const form=m.querySelector('form')
+  async function connect(settings){
+   const buttons=form.querySelectorAll('button')
+   buttons.forEach(b=>b.disabled=true)
+   try{
+    await api('/wifi',settings)
+    form.reset()
+    m.innerHTML='<h2>Joining Wi-Fi…</h2><p>This access point will close. Allow about 25 seconds. Look for '+esc(info.hostname)+' on your router, or use USB to check the address. If the private network returns, reconnect and try again.</p>'+button('Close','close')
+   }catch(e){$('error').textContent=e.message; buttons.forEach(b=>b.disabled=false)}
+  }
+  form.onsubmit=e=>{e.preventDefault();connect(Object.fromEntries(new FormData(form)))}
+  if($('retry'))$('retry').onclick=()=>connect({retry:true})
+ }catch(e){m.close();note('Wi-Fi setup unavailable. '+e.message)}
+}
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-go]')
  if(!b)return
@@ -172,6 +204,7 @@ document.addEventListener('click',e=>{
  const row=rows.find(x=>x.id===id)
  if(op==='tab'){tab=id;render();reload()}
  if(op==='close')$('modal').close()
+ if(op==='wifi')configureWifi()
  if(op==='delete-file'){
   const f=site.files.find(f=>f.id===id)
   form(op,id,'Delete “'+f.title+'”?','<p>This removes the file from the writing shelf. Copies already on a NEO stay there. This cannot be undone.</p>','Delete',{title:f.title,text:f.text,enabled:f.published})
