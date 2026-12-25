@@ -62,7 +62,8 @@ def build(size, out, symbols):
     (out / "BUILD-INFO.txt").write_text(
         f"NeoLab {version}\nCommit {rev}\nRef {ref}\nBuilt {now}\n"
         f"ESP32-C6 {size} MB\nUSB installation {base}.zip\n"
-        f"Blank board at 0x0 {merged.name}\nWireless update {update}\n", encoding="utf8")
+        f"Blank board at 0x0 {merged.name}\nWireless update {update}\n"
+        "License and notices in LICENSE and THIRD_PARTY_NOTICES.txt\n", encoding="utf8")
     checks = "".join(f"{digest(p.read_bytes())}  {p.name}\n" for p in sorted(out.iterdir()))
     (out / "SHA256SUMS.txt").write_bytes(checks.encode("ascii"))
     print("Verified", version, "in", out)

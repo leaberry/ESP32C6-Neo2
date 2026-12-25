@@ -27,11 +27,29 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual((folder / "neolab.bin").exists(), size == 8)
                 with ZipFile(next(folder.glob("*.zip"))) as z:
                     self.assertIsNone(z.testzip())
+                    checks = z.read("SHA256SUMS").decode().splitlines()
+                    for name in ("LICENSE", "THIRD_PARTY_NOTICES.txt"):
+                        expected = (package.ROOT / name).read_bytes()
+                        self.assertEqual(z.read(name), expected)
+                        self.assertEqual((folder / name).read_bytes(), expected)
+                        self.assertIn(f"{hashlib.sha256(expected).hexdigest()}  {name}", checks)
                     for path in ("host/littlefs.py", "host/migrate.py", "host/board.py",
                                  "tools/wifi.ps1", "docs/receiver.md", "docs/screenshots/files.png"):
                         self.assertIn(path, z.namelist())
                     self.assertFalse(any(n.startswith(("local/", "vendor-private/", "references/"))
                                          for n in z.namelist()))
+
+    def test_require_release_documents(self):
+        with TemporaryDirectory() as tmp, patch.object(package, "ROOT", Path(tmp)):
+            out = Path(tmp) / "out"
+            out.mkdir()
+            (Path(tmp) / "LICENSE").write_text("MIT License")
+            with self.assertRaises(FileNotFoundError):
+                package.write_package(out, 8, "nl2-test", {"neolab.bin": b"app"})
+            (Path(tmp) / "THIRD_PARTY_NOTICES.txt").write_text(" \n")
+            with self.assertRaisesRegex(ValueError, "Empty release document"):
+                package.write_package(out, 8, "nl2-test", {"neolab.bin": b"app"})
+            self.assertFalse(list(out.glob("*.zip")))
 
     def test_reject_wrong_profile_dirty_and_damaged_app(self):
         with TemporaryDirectory() as tmp:

@@ -43,6 +43,7 @@ the corresponding entry.
 | `*.merged.bin` | Flash at 0x0 on a blank board of the matching size. The ZIP still supplies the USB setup utilities. |
 | Bootloader, partition table and OTA selection binaries | Individual components for developers. The 4 MB profile has no OTA selection data. |
 | `BUILD-INFO.txt`, `SHA256SUMS.txt` | Identify the source commit and verify the files. |
+| [LICENSE](../LICENSE) and [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt) | Keep both files with the firmware. Each USB ZIP also contains a copy. |
 | `*.elf` | Debugging symbols. Add `--symbols` to include this file. |
 
 For local edits you can compile without packaging. The target defaults to
@@ -85,6 +86,12 @@ and manual runs. It builds both profiles in Espressif's `espressif/idf:v5.5.5`
 container and retains both sets of artifacts for 30 days. Only a pushed
 `v*` tag publishes a GitHub Release. The release job downloads the 8 MB
 artifact, verifies its checksums and commit, then publishes those same files.
+
+When you change ESP-IDF, the toolchain or a library, check the application
+and bootloader linker maps against the upstream license files and source
+headers. Update `THIRD_PARTY_NOTICES.txt` before tagging. The workflow compares
+the two license files in each installer and the release downloads with the
+tracked copies. It can't tell when a dependency needs a new notice.
 
 Wait for main to pass. If you want custom notes, commit
 `docs/releases/vX.Y.Z.md` first. Otherwise GitHub generates notes.

@@ -59,3 +59,9 @@ Both screenshots show the dashboard served by the C6 with sample classroom data.
 - [Hardware tests](docs/lab-log.md) · [Test coverage and limits](docs/status.md) · [Optional PC receiver](docs/usb-host.md)
 
 Thanks to the [BetaWise researchers](https://github.com/betawise/betawise/tree/master/research) for documenting the NEO radio and receiver, and to [NeoTools](https://github.com/lykahb/neotools) for the AlphaSmart text tools.
+
+## License and independence
+
+NeoLab's original code and documentation use the [MIT License](LICENSE). The firmware includes libraries with their own licenses. Keep the [third-party notices](THIRD_PARTY_NOTICES.txt) and MIT license with any firmware you distribute.
+
+NeoLab is an independent project. Renaissance Learning and AlphaSmart have no affiliation with NeoLab and do not sponsor or endorse it. Product names and trademarks belong to their respective owners.

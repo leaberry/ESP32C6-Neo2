@@ -43,6 +43,10 @@ jobs:
             -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/project \
             espressif/idf:v5.5.5 python tools/build.py --size "$SIZE" --out dist "${options[@]}"
           (cd dist && sha256sum --check SHA256SUMS.txt)
+          for doc in LICENSE THIRD_PARTY_NOTICES.txt; do
+            cmp "$doc" "dist/$doc"
+            unzip -p "dist/neolab-esp32c6-${SIZE}mb.zip" "$doc" | cmp - "$doc"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: ESP32C6-Neo2-${{ matrix.size }}mb
@@ -70,6 +74,10 @@ jobs:
         run: |
           set -euo pipefail
           (cd release-assets && sha256sum --check SHA256SUMS.txt)
+          for doc in LICENSE THIRD_PARTY_NOTICES.txt; do
+            cmp "$doc" "release-assets/$doc"
+            grep -Fxq "$(sha256sum "$doc")" release-assets/SHA256SUMS.txt
+          done
           grep -Fx "Commit $GITHUB_SHA" release-assets/BUILD-INFO.txt
           notes="docs/releases/$GITHUB_REF_NAME.md"
           args=(--generate-notes)

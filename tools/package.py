@@ -5,6 +5,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+LEGAL = ("LICENSE", "THIRD_PARTY_NOTICES.txt")
 TABLE_HASH = {
     4: "250cb75f8271ee32dfd130a8c966c82eeaf7416ca18dbb523e710477e18034fc",
     8: "05d4ecbc8410945696892726188519a196bf7ddd367275c0dfffe1407a9d66a6",
@@ -36,6 +37,8 @@ Join the private setup network printed by the second command and open
 http://192.168.4.1/ or run pwsh -NoProfile -STA -File ./tools/wifi.ps1 -Port COM3
 On a new site, change the admin password from 0000 under Receiver.
 Updates keep your existing dashboard login. See README.md for site setup.
+
+Keep LICENSE and THIRD_PARTY_NOTICES.txt with any firmware you distribute.
 """
 
 
@@ -70,6 +73,13 @@ def read_build(build, size):
 
 
 def write_package(out, size, version, inputs):
+    files = dict(inputs)
+    for name in LEGAL:
+        data = (ROOT / name).read_bytes()
+        if not data.strip():
+            raise ValueError(f"Empty release document: {name}")
+        files[name] = data
+        (out / name).write_bytes(data)
     if size == 8:
         (out / "neolab.bin").write_bytes(inputs["neolab.bin"])
         note = ("For 8 MB and larger LittleFS boards with two 2 MiB slots.\n"
@@ -77,13 +87,13 @@ def write_package(out, size, version, inputs):
     else:
         note = "4 MB boards use USB for every update."
     with ZipFile(out / f"neolab-esp32c6-{size}mb.zip", "x", ZIP_DEFLATED) as archive:
-        for name, data in inputs.items():
+        for name, data in files.items():
             archive.writestr(name, data)
         for name in SETUP:
             archive.write(ROOT / name, name)
         archive.writestr("FLASH.txt", FLASH.format(version=version, size=size, note=note))
         archive.writestr("SHA256SUMS", "".join(f"{digest(data)}  {name}\n"
-                                              for name, data in inputs.items()))
+                                              for name, data in files.items()))
 
 
 def package(out):
