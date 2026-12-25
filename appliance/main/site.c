@@ -1,7 +1,7 @@
 #include "site.h"
 #include "reading.h"
 #include "esp_timer.h"
-#include "esp_spiffs.h"
+#include "esp_littlefs.h"
 #include "esp_partition.h"
 #include "esp_random.h"
 #include "bootloader_random.h"
@@ -19,6 +19,20 @@ settings_t cfg;
 SemaphoreHandle_t site_mutex;
 uint32_t last_record;
 static uint32_t live_records;
+// Leave eight erase blocks for pending writes, directory splits and deletion.
+#define RECORD_RESERVE (32 * 1024)
+static size_t volume_bytes, used_bytes;
+static bool usage_valid;
+
+// Counting allocated LittleFS blocks walks the tree. Only writes invalidate it.
+static bool measure_records(void)
+{
+    if (!usage_valid)
+        usage_valid = esp_littlefs_info("records", &volume_bytes, &used_bytes) == ESP_OK &&
+                      volume_bytes > RECORD_RESERVE && used_bytes <= volume_bytes;
+    return usage_valid;
+}
+
 // Missing-file lookups walk the flash volume. Track the rN names we saw
 // at boot so history can open deletion markers directly.
 static uint8_t present[4096];
@@ -232,13 +246,13 @@ void site_init(void)
     read_edits();
     reading_init();
     boot_id = esp_random();
-    esp_vfs_spiffs_conf_t fs = {.base_path = "/data", .partition_label = "records", .max_files = 5};
-    if (esp_vfs_spiffs_register(&fs) != ESP_OK) {
+    const esp_partition_t *p = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_LITTLEFS, "records");
+    if (!p)
+        abort();
+    esp_vfs_littlefs_conf_t fs = {.base_path = "/data", .partition_label = "records"};
+    if (esp_vfs_littlefs_register(&fs) != ESP_OK) {
         // A failed mount must never erase an existing site.
-        const esp_partition_t *p = esp_partition_find_first(
-            ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "records");
-        if (!p)
-            abort();
         static uint8_t block[1024];
         for (size_t at = 0; at < p->size; at += sizeof(block)) {
             ESP_ERROR_CHECK(esp_partition_read(p, at, block, sizeof(block)));
@@ -247,8 +261,10 @@ void site_init(void)
                     abort();
         }
         fs.format_if_mount_failed = true;
-        ESP_ERROR_CHECK(esp_vfs_spiffs_register(&fs));
+        ESP_ERROR_CHECK(esp_vfs_littlefs_register(&fs));
     }
+    if (!measure_records() || volume_bytes != p->size)
+        abort();
     DIR *d = opendir("/data");
     if (!d)
         abort();
@@ -271,6 +287,36 @@ void site_init(void)
         if (nvs_get_u32(store, k, &v) == ESP_OK && v / 256 == cfg.poll)
             votes[i] = v % 256;
     }
+}
+
+static bool save_row(const char *path, const char *json)
+{
+    size_t n = strlen(json);
+    if (!measure_records() || used_bytes + n >= volume_bytes - RECORD_RESERVE)
+        return false;
+    usage_valid = false;
+    FILE *f = fopen("/data/pending", "w");
+    if (!f)
+        return false;
+    bool written = fwrite(json, 1, n, f) == n;
+    return fclose(f) == 0 && written && rename("/data/pending", path) == 0;
+}
+
+// Exercise the same write path as an inbox upload without using a record ID.
+bool check_storage(void)
+{
+    const char path[] = "/data/probe";
+    char sample[768], result[sizeof(sample)];
+    memset(sample, 'x', sizeof(sample)-1);
+    sample[sizeof(sample)-1] = 0;
+    if (!save_row(path, sample))
+        return false;
+    FILE *f = fopen(path, "r");
+    bool ok = f && fread(result, 1, sizeof(result), f) == sizeof(sample)-1 &&
+              !memcmp(result, sample, sizeof(sample)-1);
+    if (f)
+        fclose(f);
+    return remove(path) == 0 && ok;
 }
 
 bool record(cJSON *row, int slot, const char *type, int student)
@@ -299,18 +345,9 @@ bool record(cJSON *row, int slot, const char *type, int student)
     cJSON_Delete(row);
     if (!json)
         return false;
-    size_t total, used;
-    bool ok = false;
-    if (esp_spiffs_info("records", &total, &used) == ESP_OK &&
-        used + strlen(json) + 32768 < total * 3 / 4) {
-        char path[28];
-        snprintf(path, sizeof(path), "/data/r%lu", (unsigned long)id);
-        FILE *f = fopen("/data/pending", "w");
-        if (f) {
-            bool written = fwrite(json, 1, strlen(json), f) == strlen(json);
-            ok = fclose(f) == 0 && written && rename("/data/pending", path) == 0;
-        }
-    }
+    char path[28];
+    snprintf(path, sizeof(path), "/data/r%lu", (unsigned long)id);
+    bool ok = save_row(path, json);
     free(json);
     if (ok) {
         last_record = id;
@@ -348,10 +385,11 @@ cJSON *state(void)
     cJSON_AddNumberToObject(out, "removed", last_record - live_records);
     cJSON_AddNumberToObject(out, "heap", esp_get_free_heap_size());
     cJSON_AddStringToObject(out, "status", trace);
-    size_t total = 0, used = 0;
-    esp_spiffs_info("records", &total, &used);
-    cJSON_AddNumberToObject(out, "used", used);
-    cJSON_AddNumberToObject(out, "capacity", total * 3 / 4);
+    bool measured = measure_records();
+    cJSON_AddStringToObject(out, "filesystem", "LittleFS");
+    cJSON_AddNumberToObject(out, "reserve", RECORD_RESERVE);
+    cJSON_AddNumberToObject(out, "used", measured ? used_bytes : 0);
+    cJSON_AddNumberToObject(out, "capacity", measured ? volume_bytes - RECORD_RESERVE : 0);
     int64_t t = esp_timer_get_time();
     cJSON_AddNumberToObject(out, "pairing", enroll_until > t ? (enroll_until - t) / 1000000 : 0);
     cJSON *peers = cJSON_AddArrayToObject(out, "devices");
@@ -517,6 +555,7 @@ static const char *delete_inbox(int id)
 
     // Keep IDs stable for old exports. Readers prefer the original until
     // removal succeeds, even if power fails after writing the marker.
+    usage_valid = false;
     f = fopen(marker, "w");
     if (!f)
         return "Cannot save deletion";

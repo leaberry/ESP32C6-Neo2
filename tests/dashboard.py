@@ -14,8 +14,8 @@ SITE = dict(site="Class", network="NeoLab", prompt="A Blue, B Green", poll=42,
             practices=[{"id": 1, "revision": 1, "title": "The Red Door", "author": "NeoLab",
                         "published": True, "file": "Story", "pass": 50, "questions": [
                             dict(prompt="What color?", choices=["Red", "Blue", "Green", "White"], correct=0)]}],
-            devices=[dict(slot=1, age=10, vote=0, name="Blue NEO")], used=100, capacity=1000,
-            build="nl1-abcdef", build_id="abcd1234", flash_mb=4, ota_size=0,
+            devices=[dict(slot=1, age=10, vote=0, name="Blue NEO")], used=32768, capacity=3964928, filesystem="LittleFS", reserve=32768,
+            build="nl2-abcdef", build_id="abcd1234", flash_mb=4, ota_size=0,
             slot="factory", slot_bytes=2097152, app_bytes=1004832,
             wifi_mode="home", wifi=dict(ssid="<network>", ip="192.0.2.1", mac="test", rssi=-53,
                                         low=-61, high=-52, average=-58, drops=2, channel=1),
@@ -98,7 +98,7 @@ async function exercise(){
  choose('close')
  for(const n of [4,5]){choose('tab',n);await tick();equal($('main').querySelector('h1').textContent,labels[n])}
  equal(document.querySelector('[data-go=update]'),null)
- for(const word of ['-53 dBm','192.0.2.1','<network>','nl1-abcdef','USB updates only'])equal($('main').innerText.includes(word),true)
+ for(const word of ['-53 dBm','192.0.2.1','<network>','nl2-abcdef','USB updates only','LittleFS','32.0 KiB reserved for writes','3.78 MiB'])equal($('main').innerText.includes(word),true)
  equal($('main').innerText.includes('Image · 981.3 KiB of 2.00 MiB'),true)
  equal($('main').innerText.includes('Room for OTA growth'),false)
  choose('device',1)

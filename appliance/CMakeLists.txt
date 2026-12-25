@@ -11,7 +11,7 @@ execute_process(COMMAND git describe --always --dirty --exclude "*"
 if(NOT REVISION)
     set(REVISION "source")
 endif()
-set(PROJECT_VER "nl1-${REVISION}")
+set(PROJECT_VER "nl2-${REVISION}")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(neolab)
 if(NEOLAB_USB_ONLY)

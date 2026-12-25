@@ -292,15 +292,24 @@ settings partition sits between them at 0x210000. Records occupy
 0x430000 through 0x7fffff. The 4 MB layout retains a 2 MiB factory
 application, no OTA selection pages and records ending at 0x400000.
 
-The USB migration checks the exact old and new partition tables.
-It moves the original ota_1 image from 0x110000 to 0x230000. Existing
-SPIFFS page numbers remain relative to the start of the records partition.
-Each 4096-byte block stores its length-dependent magic at byte 252,
-followed by the erase count. Both volumes end at the same address, so the
-magic at each physical address remains valid. We preserve that word and
-copy the rest of each logical block, including its erase count. The tool
-rejects any data in the discarded tail and writes the table last.
-An interrupted migration requires USB recovery from the private backup.
+Builds starting with nl2- use LittleFS (data subtype 0x83). The nl1-
+SPIFFS and nl2- LittleFS releases each accept OTA images only from their
+own series. Settings and Wi-Fi stay in NVS. The firmware formats a new
+records volume only after confirming every byte is erased. It refuses
+a nonblank volume that fails to mount.
+
+The USB conversion in host.littlefs validates the original and destination
+tables. It copies each ROW response byte for byte to rN or dN, packs a
+LittleFS image with 4096-byte blocks and 256-byte pages and verifies the
+unpacked contents. It writes the volume, all application slots and finally
+the table. A full flash comparison precedes restart. The USB FSCHECK command
+writes, renames, reads and removes one temporary file without consuming an
+ID. Conversion finishes by comparing the live rows with their source bytes.
+
+STATE reports filesystem, used, reserve and capacity. Capacity excludes
+the 32 KiB write reserve. The receiver caches the allocated block count
+between writes to avoid walking the filesystem on each dashboard refresh.
+Record timestamps live in the JSON. LittleFS modification times are disabled.
 
 Only the 8 MB build registers POST /update. It requires X-NeoLab and an
 explicit X-NeoLab-Admin Basic credential on both networks. The default

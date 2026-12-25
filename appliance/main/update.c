@@ -84,7 +84,7 @@ static bool compatible(const uint8_t *prefix)
     return header.magic == ESP_IMAGE_HEADER_MAGIC && header.chip_id == ESP_CHIP_ID_ESP32C6 &&
            header.spi_size == ESP_IMAGE_FLASH_SIZE_8MB && header.hash_appended == 1 &&
            app.magic_word == ESP_APP_DESC_MAGIC_WORD && !memcmp(app.project_name, "neolab", 7) &&
-           !memcmp(app.version, "nl1-", 4) &&
+           !memcmp(app.version, "nl2-", 4) &&
            memcmp(app.app_elf_sha256, esp_app_get_description()->app_elf_sha256, 32);
 }
 

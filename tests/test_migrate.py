@@ -4,9 +4,10 @@ import struct
 import unittest
 
 from host.migrate import BLOCK, CHIP, MIB, RECORDS, SECOND, TABLE, changes, relocate
+from host.littlefs import filenames, plan
 
 
-def layout(size):
+def layout(size, littlefs=False, usb=False):
     start = SECOND if size == MIB else RECORDS
     entries = [
         (0x9000, 1, 2, 0x4000, b"nvs"),
@@ -17,10 +18,52 @@ def layout(size):
         (0x210000, 1, 2, 0x20000, b"settings"),
         (start, 1, 130, CHIP-start, b"records"),
     ]
+    if usb:
+        entries = [(0x9000, 1, 2, 0x6000, b"nvs"), entries[2],
+                   (0x10000, 0, 0, 2*MIB, b"factory"), entries[5],
+                   (SECOND, 1, 130, 4*MIB-SECOND, b"records")]
+    if littlefs:
+        at, kind, _, length, name = entries[-1]
+        entries[-1] = (at, kind, 131, length, name)
     data = b"".join(struct.pack("<HBBII16sI", 0x50aa, kind, sub, at, length, name, 0)
                     for at, kind, sub, length, name in sorted(entries))
     checksum = hashlib.md5(data, usedforsecurity=False).digest()
     return (data + b"\xeb\xeb" + b"\xff"*14 + checksum).ljust(3072, b"\xff")
+
+
+class TestLittleFS(unittest.TestCase):
+    def test_markers_preserve_ids_and_bytes(self):
+        rows = [b'{"text":"a\\rb","id":1,"type":"inbox"}', b'{"id":2,"type":"deleted"}']
+        self.assertEqual(filenames(rows), {"r1": rows[0], "d2": rows[1]})
+        with self.assertRaises(ValueError):
+            filenames(rows[1:])
+
+    def test_conversion_preserves_settings_and_boot_selection(self):
+        for size, slot in [(4, 2*MIB), (8, MIB), (8, 2*MIB)]:
+            usb = size == 4
+            raw = bytearray(b"S") * (size*MIB)
+            raw[TABLE:TABLE+3072] = layout(slot, usb=usb)
+            target = layout(2*MIB, littlefs=True, usb=usb)
+            app = bytearray(5000)
+            app[0], app[3], app[12], app[23] = 233, 32 if usb else 48, 13, 1
+            app[48:52], app[80:87] = b"nl2-", b"neolab\0"
+            app[-32:] = hashlib.sha256(app[:-32]).digest()
+            start = SECOND if usb else RECORDS
+            volume = bytearray(len(raw)-start)
+            volume[8:16] = b"littlefs"
+            new, spans = plan(raw, target, app, volume)
+            self.assertEqual(new[0x9000:0x10000], raw[0x9000:0x10000])
+            self.assertEqual(new[0x210000:SECOND], raw[0x210000:SECOND])
+            self.assertEqual(new[start:], volume)
+            self.assertEqual(spans[-1], (TABLE, TABLE+BLOCK))
+            for at in ([0x10000] if usb else [0x10000, SECOND]):
+                self.assertEqual(new[at:at+len(app)], app)
+            with self.assertRaisesRegex(ValueError, "partition table"):
+                plan(raw, layout(slot, usb=usb), app, volume)
+            app[48:52] = b"nl1-"
+            app[-32:] = hashlib.sha256(app[:-32]).digest()
+            with self.assertRaisesRegex(ValueError, "LittleFS application"):
+                plan(raw, target, app, volume)
 
 
 class TestMigration(unittest.TestCase):

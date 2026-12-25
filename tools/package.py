@@ -6,14 +6,17 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 TABLE_HASH = {
-    4: "351543f3a5af0df45fffbae3b2d23b274aef8f000a42466784461acca74dbb9b",
-    8: "6dc0e2dcca914e379fedab3162f02c1eb423c03ed5ff3ed01c9d6b4eeee812c6",
+    4: "250cb75f8271ee32dfd130a8c966c82eeaf7416ca18dbb523e710477e18034fc",
+    8: "05d4ecbc8410945696892726188519a196bf7ddd367275c0dfffe1407a9d66a6",
 }
 SETUP = ("host/__init__.py", "host/board.py", "host/roster.py", "host/archive.py",
-         "tools/wifi.ps1", "README.md")
+         "host/migrate.py", "host/littlefs.py", "tools/wifi.ps1", "README.md")
 FLASH = """NeoLab {version} for ESP32-C6 with {size} MB flash and native USB
 
 {note}
+
+If your current firmware starts with nl1-, follow the LittleFS migration
+in README.md first. Direct flashing will leave old records unreadable.
 
 Export your site and save its passwords. USB flashing replaces the application,
 bootloader and partition table. Use a blank board or the matching NeoLab layout.
@@ -57,7 +60,7 @@ def read_build(build, size):
             or hashlib.sha256(image[:-32]).digest() != image[-32:]):
         raise ValueError(f"Unexpected {size} MB application")
     version = image[48:80].split(b"\0")[0].decode()
-    if not version.startswith("nl1-") or version.endswith("-dirty"):
+    if not version.startswith("nl2-") or version.endswith("-dirty"):
         raise ValueError("Commit the firmware and run reconfigure build before packaging")
     return version, inputs
 
@@ -71,9 +74,7 @@ def package(out):
     for size, (version, inputs) in builds.items():
         if size == 8:
             (out / "neolab.bin").write_bytes(inputs["neolab.bin"])
-            note = ("For 8 MB and larger boards with two 2 MiB slots. If your site uses\n"
-                    "1 MiB slots, stop here and follow the USB migration in README.md.\n"
-                    "Flashing this table directly can make your history inaccessible.\n"
+            note = ("For 8 MB and larger LittleFS boards with two 2 MiB slots.\n"
                     "For future updates, upload only neolab.bin under Receiver > Update firmware.")
         else:
             note = "4 MB boards use USB for every update."
@@ -82,8 +83,6 @@ def package(out):
                 archive.writestr(name, data)
             for name in SETUP:
                 archive.write(ROOT / name, name)
-            if size == 8:
-                archive.write(ROOT / "host/migrate.py", "host/migrate.py")
             archive.writestr("FLASH.txt", FLASH.format(version=version, size=size, note=note))
             archive.writestr("SHA256SUMS", "".join(f"{digest(data)}  {name}\n"
                                                   for name, data in inputs.items()))

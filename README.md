@@ -13,8 +13,8 @@ board needs only USB power. The page uses no internet services.
    The standard commands below are for 8 MB and larger boards. For 4 MB
    use the [USB-only build](#firmware-updates) in step 2.
 2. In an activated ESP-IDF terminal, run the commands below from the project
-   root. Substitute the board's serial port. The project uses components
-   included with ESP-IDF. The USB setup tool needs Python 3.11 with pyserial.
+   root. Substitute the board's serial port. On its first build ESP-IDF downloads
+   the pinned `joltwallet/littlefs` 1.20.4 component. The USB setup tool needs Python 3.11 with pyserial.
 3. Save the setup network name and password printed by the last command.
    Join that network, choose to stay connected without internet and open
    [the setup page](http://192.168.4.1/). A fresh board uses **admin** and
@@ -73,10 +73,10 @@ image while the other slot holds an update or the previous build.
 **Classroom records** shows the separate history budget. Settings have
 their own 128 KiB partition.
 
-If you have an older site, check its slot size before flashing. A wireless
-update only replaces the application. **Do not flash the new partition
-table directly over a site with 1 MiB slots.** Follow the
-[USB migration](#usb-migration-from-1-mib-slots) first.
+**Moving from an `nl1-` build?** Follow the [LittleFS migration](#littlefs-migration)
+before flashing. The `nl2-` releases use LittleFS for records. The dashboard
+rejects wireless updates across that boundary. Flashing a new partition
+table directly over a SPIFFS site leaves the old records unreadable.
 
 For a wireless update, finish active sessions and export the site. Open
 **Receiver**, change the default password if needed and choose **Update
@@ -105,42 +105,51 @@ upgrading. The new USB tool and setup page show whether the default is in
 use. Neither can retrieve a custom password. Changing it leaves the setup
 network password, home Wi-Fi settings and student PINs alone.
 
-## USB migration from 1 MiB slots
+## LittleFS migration
 
-Use this once on an 8 MB NeoLab C6 running the original dual-slot firmware.
+Use these steps once for a 4 or 8 MB C6 running an `nl1-` SPIFFS build.
+The tool recognizes the original 4 MB USB profile and both 8 MB dual-slot
+layouts. It leaves the bootloader, boot selection and settings in place.
+On 8 MB boards it installs the same LittleFS build in both 2 MiB slots.
+Future wireless updates alternate between slots as usual.
+
 Keep the NEOs idle, close serial monitors and leave USB power connected.
-The migration keeps the settings and both installed builds. It moves the
-second image and shortens the records partition from 5.8125 to 3.8125 MiB.
-The receiver reserves space for filesystem overhead and garbage collection.
-Its new history budget is about 2.62 MiB.
+Use a private folder outside shared drives. The flash backup contains
+student work, passwords and PINs. Keep it out of Git and release packages.
 
-From the extracted **8 MB package** in an ESP-IDF 5.5.5 terminal, replace
-COM3 with the native USB port. Choose a new, private backup folder.
-The full backup contains passwords, PINs and student work. Keep it out of
-Git and off shared drives.
+Extract the matching USB package. In an ESP-IDF 5.5.5 terminal in that
+folder, substitute the native USB port and a new backup folder. For
+`plan` and `apply`, put `mklittlefs` on your PATH or pass
+`--mk "path/to/mklittlefs"`. We tested version 4.0.2 from the Arduino
+ESP32 tools. From a source checkout, build without flashing and add
+`--build appliance/build` (or `--build appliance/build-usb` for 4 MB).
 
 ```sh
-python -m host.migrate backup --port COM3 --folder local/backup
-python -m host.migrate plan --port COM3 --folder local/backup
-python -m host.migrate apply --port COM3 --folder local/backup
+python -m host.littlefs backup --port COM3 --folder local/backup
+python -m host.littlefs plan --port COM3 --folder local/backup
+python -m host.littlefs apply --port COM3 --folder local/backup
+python -m host.littlefs check --port COM3 --folder local/backup
 ```
 
-From a source checkout, build without flashing first. Add
-`--table appliance/build/partition_table/partition-table.bin` to the commands.
-The backup and plan steps only read the board or local files. Stop if
-either fails. The tool refuses an unfamiliar layout or any occupied blocks
-in the part being removed. It cannot migrate a pre-OTA site.
+Run one command at a time. Stop on any error. Backup reads the whole chip,
+verifies it and saves each record. Plan builds and unpacks the LittleFS
+volume locally and compares every file. Apply repeats the checks, verifies
+the board still matches the backup, then writes the records, applications
+and partition table. It verifies the whole chip before restart and tests
+a temporary write afterward. Check compares the classroom and every
+record with the backup. Run it before resuming class.
 
-Apply checks the board against the backup, writes changed sectors, verifies
-the full flash and compares the site and every history entry after restart.
-Once that passes, install the new **neolab.bin** through the dashboard.
-Before resuming class, repeat the comparison with
-`python -m host.migrate check --port COM3 --folder local/backup`.
+If a write is interrupted, keep the backup. Reconnect the same board
+in USB download mode and run
+`python -m host.littlefs recover --port COM3 --folder local/backup`.
+Recovery restores the affected regions from the verified original. Use it
+only during an interrupted conversion, before any new classroom activity.
 
-If a write is interrupted, keep the backup, reconnect the same board and
-run the same command with `recover` in place of `apply`. Recovery restores
-the affected sectors from the backup. Only use it for an interrupted
-migration, before any further use of the site.
+The 8 MB layout gives LittleFS 3.8125 MiB. The receiver leaves 32 KiB
+for pending writes and directory changes, so the dashboard shows a
+3.78 MiB budget. Usage includes allocated filesystem blocks. Small files
+share directory space and larger files can occupy whole blocks. The budget
+limits allocated space. The amount of text that fits varies by file size.
 
 ## Wi-Fi setup
 

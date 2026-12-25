@@ -448,6 +448,11 @@ static void console(char *line)
         send_usb(valid ? "OK" : "ERROR");
     } else if (!strncmp(line, "DECK ", 5) && strlen(line) == 6) {
         send_usb(preview_lesson(line[5] - '0'));
+    } else if (!strcmp(line, "FSCHECK")) {
+        site_lock();
+        bool ok = check_storage();
+        site_unlock();
+        send_usb(ok ? "OK" : "ERROR");
     } else if (!strcmp(line, "SAMPLE")) {
         site_lock();
         cJSON *sample = cJSON_CreateObject();

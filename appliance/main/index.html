@@ -199,7 +199,7 @@ function receiverInfo(){
 function updateFirmware(){
  const m=$('modal')
  form('update',0,'Update firmware',
-  '<p>Choose a trusted 8 MB NeoLab <b>neolab.bin</b> application. Finish any NEO sessions and export the site first. Keep power connected until the receiver restarts.</p>'+
+  '<p>Choose a trusted 8 MB NeoLab LittleFS <b>neolab.bin</b> application. Finish any NEO sessions and export the site first. Keep power connected until the receiver restarts.</p>'+
   '<label for="image">Application file</label><input id="image" type="file" accept=".bin" required>'+
   field('current','Dashboard password','','type="password" required autocomplete="current-password"')+
   '<progress hidden style="width:100%;margin-top:20px"></progress><p role="status" id="upload-status"></p>','Install and restart')
@@ -355,7 +355,7 @@ function render(){
  if(tab===5)html=title('Receiver',site.wifi_mode==='home'?'Connected through your home network. Use USB to change Wi-Fi.':'Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+receiverInfo()+
  grid([card('<h2>'+esc(site.site)+'</h2><p>NEO network · '+esc(site.network)+'<br>Radio channel · 20<br>Paired devices · '+site.devices.length+' / 16</p><footer>'+button('Pair a NEO','pair')+'</footer>'),
  card('<h2>Dashboard login</h2><p>Username · <b>admin</b><br>'+(site.default_admin?'Change the default password to protect your classroom.':'Your dashboard and Wi-Fi passwords are separate.')+'</p><footer>'+button('Change password','admin')+'</footer>'),
- card('<h2>Classroom records</h2><p>'+fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+(site.last-(site.removed||0))+' records saved on flash</p><small>Export a copy regularly. Exports omit passwords, PINs and device addresses.</small>')])+
+ card('<h2>Classroom records</h2><p>'+esc(site.filesystem)+' · '+(site.last-(site.removed||0))+' records<br>'+(site.capacity?fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+fmt(site.reserve)+' reserved for writes':'Storage unavailable')+'</p><small>Exports omit passwords, PINs and device addresses.</small>')])+
  (site.pairing?'<div class="summary">Pairing is open. On one NEO, search for networks and select '+esc(site.network)+'. Refresh to check enrollment.</div>':'')+
  table(['Device','Name','Last contact',''],site.devices.map(d=>['NEO '+d.slot,esc(d.name||'—'),d.age<0?'No activity':d.age+'s ago',button('Rename','device',d.slot)]))+
  '<p style="margin-top:16px">Last request · '+esc(site.status||'None since startup')+'</p>'

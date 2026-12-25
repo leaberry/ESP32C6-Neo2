@@ -54,6 +54,7 @@ void usb_poll(void);
 bool save_config(void);
 bool enroll(const uint8_t *address);
 bool record(cJSON *row, int slot, const char *type, int student);
+bool check_storage(void);
 bool verify_student(int idx, const char *pin);
 void site_lock(void);
 void site_unlock(void);

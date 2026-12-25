@@ -17,6 +17,10 @@ class TestBoard(unittest.TestCase):
         self.assertLess(4096, state["app_bytes"])
         self.assertLessEqual(state["app_bytes"], state["slot_bytes"])
         self.assertEqual(state["slot_bytes"], 2 * 1024 * 1024)
+        self.assertEqual(state["filesystem"], "LittleFS")
+        self.assertEqual(state["reserve"], 32768)
+        self.assertEqual(state["capacity"] + state["reserve"],
+                         0x3d0000 if state["ota_size"] else 0x1d0000)
         if state["flash_mb"] >= 8:
             self.assertIn(state["slot"], ("ota_0", "ota_1"))
             self.assertEqual(state["ota_size"], state["slot_bytes"])

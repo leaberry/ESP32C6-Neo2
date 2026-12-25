@@ -5,6 +5,7 @@
 /firmware/sdkconfig
 /firmware/sdkconfig.old
 /appliance/build*/
+/appliance/managed_components/
 /appliance/sdkconfig
 /appliance/sdkconfig.old
 __pycache__/

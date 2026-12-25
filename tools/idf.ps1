@@ -7,6 +7,7 @@ $env:PATH = "$bin;$env:PATH"
 $arguments = $args
 $project = 'firmware'
 if ($args[0] -eq 'appliance') {
+    $env:IDF_COMPONENT_MANAGER = '1'
     $project = 'appliance'
     $arguments = @($args | Select-Object -Skip 1)
 }
