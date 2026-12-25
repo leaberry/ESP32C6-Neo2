@@ -300,3 +300,34 @@ rename, read and delete check. After startup all 131,072 bytes of the settings
 partition matched the backup. A second boot, the dashboard and the USB
 console all returned the same classroom. The receiver rejected a previous
 SPIFFS application, a 4 MB application and its own build as OTA candidates.
+
+## Long AlphaWord documents
+
+We used three separate NEO 2s with their existing settings. Each opened
+a document in an empty slot with Cmd+O and sent it back with Cmd+Send.
+We compared the returned bytes with the generated originals.
+
+| NEO slot on the receiver | Characters | Escaped text bytes | Result |
+| --- | ---: | ---: | --- |
+| 3 | 4,800 | 4,800 | Exact after correcting the short-fragment check |
+| 1 | 50,000 | 50,000 | Exact |
+| 2 | 43,030 | 83,030 | Exact, including braces, backslashes and line breaks |
+
+The first upload stalled near completion. The NEO had sent a 24-byte
+fragment before the end of the message. The receiver now follows the
+actual byte offsets and final flag. The third test crossed offset 65,535
+in both directions. The download took about three minutes, followed by
+roughly 30 seconds for AlphaWord to open the text.
+
+The C6 stored 102,400 characters over HTTP. Both HTTP and USB returned
+the original bytes. The production C encoder and decoder passed full-size
+tests on a computer, including 204,800 escaped text bytes. We did not
+change the NEOs' file limits or transfer 102,400 decoded characters on a
+physical NEO.
+
+One Windows USB read lost bytes from an intact inbox record. The export
+tool now reads available blocks, checks the receiver's CRC32 for each
+record on supported firmware and retries on mismatch. After the update
+to `nl2-1c38358`, all eight baseline records and all three returned
+documents matched. The receiver accepted 102,400 characters, rejected
+102,401 and retained the existing shelf after test cleanup.

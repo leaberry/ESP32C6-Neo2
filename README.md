@@ -36,13 +36,15 @@ The roster holds 16 devices. We tested two physical NEOs together and simulated 
 
 | Applet | What we tested |
 | --- | --- |
-| AlphaWord Plus | Choose and open a published text, then send a copy to the inbox. |
+| AlphaWord Plus | Open a published document and send a copy to the inbox. A 50,000-character file made the round trip byte for byte. |
 | MathFacts in a Flash RP | Sign in, practice and test with 20 cards and a 90-second goal. |
 | Accelerated Reader 1.2 | Take and score locally written Reading Practice quizzes. |
 | KeyWords Wireless 4.0 | Add a student, complete a pre-test and send typing results. |
 | Responder 1.2 | Vote in an A/B poll from two NEOs. |
 | Beamer 1.01 | Beam text directly between NEOs over infrared, then send the copy to NeoLab from AlphaWord. |
 | Control Panel | Find the network and connect to the receiver. |
+
+The [file editor](docs/classroom.md#work-with-longer-documents) imports plain text and handles up to 102,400 characters. AlphaWord Plus defaults to 51,200 per file.
 
 Try `test1` with PIN `1234` for a practice session. Change or pause the three demo accounts under **Students** before regular use. NeoLab uses local accounts and original quizzes. It doesn't connect to Renaissance Place.
 
