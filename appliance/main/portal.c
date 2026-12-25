@@ -7,10 +7,41 @@
 #include "lwip/sockets.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdatomic.h>
 
 extern const char page[] asm("_binary_index_html_start");
 static char ssid[24];
 static unsigned page_views;
+static atomic_uint probes, joins, leases, disconnects, last_reason, last_join;
+static atomic_bool ap_started;
+static int64_t wifi_until;
+
+bool wifi_window(void)
+{
+    unsigned joined = last_join;
+    return esp_timer_get_time() < wifi_until ||
+           (joined && (unsigned)xTaskGetTickCount() - joined < pdMS_TO_TICKS(1200));
+}
+
+// Count events only. No station identifiers are needed for this check.
+static void wifi_event(void *arg, esp_event_base_t base, int32_t event, void *data)
+{
+    if (base == IP_EVENT)
+        leases++;
+    else if (event == WIFI_EVENT_AP_START)
+        ap_started = true;
+    else if (event == WIFI_EVENT_AP_STOP)
+        ap_started = false;
+    else if (event == WIFI_EVENT_AP_PROBEREQRECVED)
+        probes++;
+    else if (event == WIFI_EVENT_AP_STACONNECTED) {
+        joins++;
+        last_join = xTaskGetTickCount();
+    } else if (event == WIFI_EVENT_AP_STADISCONNECTED) {
+        disconnects++;
+        last_reason = ((wifi_event_ap_stadisconnected_t *)data)->reason;
+    }
+}
 
 static FILE *open_row(unsigned id)
 {
@@ -118,8 +149,15 @@ void portal_start(void)
     wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
-    wifi_config_t ap = {.ap = {.channel = 1, .max_connection = 3, .authmode = WIFI_AUTH_WPA2_PSK}};
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_AP_STAIPASSIGNED, wifi_event, NULL));
+    uint32_t mask;
+    ESP_ERROR_CHECK(esp_wifi_get_event_mask(&mask));
+    ESP_ERROR_CHECK(esp_wifi_set_event_mask(mask & ~WIFI_EVENT_MASK_AP_PROBEREQRECVED));
+    wifi_config_t ap = {.ap = {.channel = 1, .max_connection = 3, .authmode = WIFI_AUTH_WPA2_PSK,
+                               .ssid_hidden = 0, .beacon_interval = 100}};
     strcpy((char *)ap.ap.ssid, ssid);
+    ap.ap.ssid_len = strlen(ssid);
     strcpy((char *)ap.ap.password, cfg.password);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
@@ -192,12 +230,23 @@ static void console(char *line)
             send_usb(s);
             free(s);
         }
+    } else if (!strcmp(line, "WIFI")) {
+        wifi_until = esp_timer_get_time() + 90000000;
+        send_usb("Wi-Fi only for 90 seconds");
     } else if (!strcmp(line, "CHECK")) {
         wifi_sta_list_t stations = {0};
         esp_wifi_ap_get_sta_list(&stations);
-        char result[80];
-        snprintf(result, sizeof(result), "HTTP %s, %d Wi-Fi clients", check_http() ? "OK" : "failed",
-                 stations.num);
+        wifi_config_t ap = {0};
+        bool ready = ap_started && esp_wifi_get_config(WIFI_IF_AP, &ap) == ESP_OK &&
+                     !strcmp((char *)ap.ap.ssid, ssid);
+        char result[240];
+        snprintf(result, sizeof(result),
+                 "HTTP %s, %d Wi-Fi clients, AP %s, channel %d, SSID %s, %u probes, %u joins, "
+                 "%u leases, %u disconnects, reason %u, %s",
+                 check_http() ? "OK" : "failed", stations.num, ready ? "up" : "unconfirmed",
+                 ap.ap.channel, !ready ? "unknown" : ap.ap.ssid_hidden ? "hidden" : "visible",
+                 atomic_load(&probes), atomic_load(&joins), atomic_load(&leases),
+                 atomic_load(&disconnects), atomic_load(&last_reason), wifi_window() ? "Wi-Fi only" : "shared");
         send_usb(result);
     } else if (!strcmp(line, "PAGE")) {
         send_usb(page);

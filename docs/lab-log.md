@@ -98,14 +98,14 @@ and roster match for both rows. These uploads were seconds apart. The
 
 ## Standalone C6
 
-ESP-IDF 5.5.5 built the 8 MB appliance. The final application SHA-256 is
+ESP-IDF 5.5.5 built the 8 MB appliance. The initial release SHA-256 is
 `49bde2b3c8a7d6d8d882b681d3265e72f6bcb9e365dda89c6a1fc9b9f42ebea1`.
 
 With the PC host stopped, device 1 selected Story with Cmd+O and sent it
 back. The first flash record contained all 78 bytes. Device 2 completed
 a MathFacts Practice with 4/4 in 8.75 seconds against a 90-second goal.
-The owner confirmed both operations. The C6 was advertising its access
-point during the trial.
+The owner confirmed both operations. The C6 had started the Wi-Fi stack.
+This trial did not verify reception of its beacons.
 
 The USB export unpacked into text, original bytes, CSV and JSON. After an
 application update and reset, both records still matched the export. The
@@ -120,6 +120,18 @@ restored and compared with the earlier snapshot. Headless Chrome checked
 the six tabs, forms and downloads with synthetic records.
 
 The HTTP check used the C6's own network stack. The PC has Ethernet only.
-A phone session, a radio transfer while a browser is connected and standalone
-repeats of the three classroom applets still need field checks. The earlier
-classroom trials used the PC host.
+The earlier classroom trials used the PC host.
+
+## Wi-Fi and NEO radio sharing
+
+The phone could not see the initial access point. After the C6 called
+`esp_coex_wifi_i154_enable()` with both stacks running, the phone saw
+the SSID but reported a connection failure. The C6 recorded zero joins.
+
+Application SHA-256
+`7df96e73871c4f8b56913f1f8c18f3618634de54555d2a35d901bcf790033591`
+adds explicit Wi-Fi receive windows. At 48 seconds after restart, the C6
+reported one connected station, one address lease and zero disconnects.
+At 85 seconds the page counter showed one visit. The owner confirmed the
+phone connection worked. The site still had both paired devices, the original
+password and both records from the first export.

@@ -238,3 +238,11 @@ the embedded HTML. POST followed by a JSON object uses the same settings
 handler as the dashboard. PAIR followed by a 16-digit hexadecimal address
 adds a roster entry. ACCESS returns private Wi-Fi credentials. Keep console
 output out of captures and Git.
+
+The C6 has one shared RF path. See Espressif's
+[coexistence guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32c6/api-guides/coexist.html).
+After enabling coexistence, the main loop alternates roughly 27 ms of NEO
+reception with 29 ms for Wi-Fi. A recognized NEO packet extends listening
+by 90 ms for the next fragment. The C6 gives new Wi-Fi clients 1.2 seconds
+to obtain an address. The USB command WIFI pauses NEO reception for 90
+seconds for diagnosis. CHECK reports totals without logging station addresses.

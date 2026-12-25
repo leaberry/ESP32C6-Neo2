@@ -41,6 +41,7 @@ extern long long last_seen[16];
 
 void site_init(void);
 void portal_start(void);
+bool wifi_window(void);
 void usb_poll(void);
 bool save_config(void);
 bool enroll(const uint8_t *address);

@@ -12,6 +12,7 @@
 #include "nvs_flash.h"
 #ifdef NEOLAB_STANDALONE
 #include "site.h"
+#include "esp_coexist.h"
 #endif
 
 enum { CONFIGURE = 1, STATUS = 2, RX = 3, OFFER = 4, TX = 5, PEER = 6, REPLY = 7, MAX_BODY = 125 };
@@ -180,6 +181,27 @@ static link_t * from_peer(const packet_t *p, size_t *body)
 }
 
 #ifdef NEOLAB_STANDALONE
+// Leave room for Wi-Fi to receive phone requests between NEO exchanges.
+// Once a NEO starts talking, keep listening through its burst of fragments.
+static int64_t listen_until;
+static void share_radio(int64_t now)
+{
+    static bool asleep;
+    static int64_t next_switch;
+    if (busy || result || uxQueueMessagesWaiting(packets)) return;
+    bool wifi = wifi_window();
+    bool pause = wifi || (now >= listen_until && (now < next_switch ? asleep : !asleep));
+    if (pause == asleep) return;
+    if (pause) {
+        ESP_ERROR_CHECK(esp_ieee802154_sleep());
+        next_switch = now + 29000;
+    } else {
+        ESP_ERROR_CHECK(esp_ieee802154_receive());
+        next_switch = now + 27000;
+    }
+    asleep = pause;
+}
+
 static void sync_site(void)
 {
     while (count < cfg.count) {
@@ -463,6 +485,8 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_ieee802154_set_txpower(0));
     ESP_ERROR_CHECK(esp_ieee802154_set_rx_when_idle(true));
 #ifdef NEOLAB_STANDALONE
+    // Both radio stacks must be running before we enable time sharing.
+    ESP_ERROR_CHECK(esp_coex_wifi_i154_enable());
     threshold = -96;
     pan = 0x6e32;
     deadline = INT64_MAX;
@@ -537,10 +561,14 @@ void app_main(void)
             if (!handle_packet(&p)) {
                 continue;
             }
+#ifdef NEOLAB_STANDALONE
+            listen_until = esp_timer_get_time() + 90000;
+#endif
             emit((header_t){.type = RX, .id = ++serial_id, .channel = p.channel,
                             .length = p.size, .us = p.us, .rssi = p.rssi, .lqi = p.lqi}, p.bytes);
         }
 #ifdef NEOLAB_STANDALONE
+        share_radio(esp_timer_get_time());
         site_unlock();
 #endif
     }

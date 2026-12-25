@@ -47,10 +47,21 @@ Existing USB-host users can copy their enrolled roster over USB with
 new addresses in order and skips known devices. The PC's earlier databases
 remain on the PC. They are separate from the board's records.
 
-If the page will not open, confirm that the phone stayed on the C6's Wi-Fi.
+Look for `NeoLab-XXXX` in the phone's 2.4 GHz Wi-Fi list. The four characters
+after the dash depend on the board. The NEOs use a separate name, initially
+`NeoLab`. If the page will not open, confirm that the phone stayed connected.
+
 With the board connected by USB, run `python -m host.board check --port COM3`.
-This checks the board's HTTP server over its own network stack and counts
-associated Wi-Fi clients. It does not test a phone's connection.
+The output includes the access point's startup status, channel, SSID visibility
+setting, current client count and totals for scan requests, joins, address
+leases and disconnects since boot. Nearby devices can also send scan requests.
+The HTTP check runs on the C6 itself. Only a connection from another device
+confirms over-the-air access.
+
+To isolate a connection problem, wait for any NEO transfers to finish, then
+run `python -m host.board wifi-only --port COM3`. This pauses NEO reception
+for 90 seconds. Try joining from the phone during that window and run the
+check again. The receiver resumes automatically.
 
 ## Use the classroom
 

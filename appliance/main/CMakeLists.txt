@@ -1,7 +1,7 @@
 idf_component_register(SRCS "../../firmware/main/main.c" "site.c" "services.c" "portal.c"
     INCLUDE_DIRS "."
     PRIV_REQUIRES esp_driver_usb_serial_jtag ieee802154 esp_timer esp_app_format nvs_flash
-                  esp_wifi esp_event esp_netif esp_http_server json spiffs esp_partition mbedtls bootloader_support
+                  esp_wifi esp_coex esp_event esp_netif esp_http_server json spiffs esp_partition mbedtls bootloader_support
     EMBED_TXTFILES "index.html")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE NEOLAB_STANDALONE=1)
 
