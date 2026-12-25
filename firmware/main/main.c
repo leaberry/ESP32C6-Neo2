@@ -60,6 +60,10 @@ typedef struct {
     int64_t pending_until, expires;
     QueueHandle_t downlink;
     unsigned retries;
+#ifdef NEOLAB_STANDALONE
+    download_t *download;
+    uint8_t document, transfer;
+#endif
 } link_t;
 
 static uint8_t eui[8], dsn, count;
@@ -71,6 +75,14 @@ static uint32_t offer_id;
 
 static void cancel_reply(link_t *link)
 {
+#ifdef NEOLAB_STANDALONE
+    if (link->download) {
+        fclose(link->download->file);
+        free(link->download);
+        link->download = NULL;
+        link->document = 0;
+    }
+#endif
     xQueueReset(link->downlink);
     esp_ieee802154_clear_pending_addr(link->short_id, true);
     link->expires = 0;
@@ -268,6 +280,52 @@ static void sync_site(void)
         count++;
     }
     strcpy(name, cfg.network);
+}
+
+bool sending_document(int id)
+{
+    for (int i = 0; i < count; ++i)
+        if (links[i].document == id)
+            return true;
+    return false;
+}
+
+// Keep the current fragment until the radio ACK. Retries peek at the same
+// queue entry and never advance the document stream a second time.
+static bool queue_document(link_t *link)
+{
+    packet_t packet = {0};
+    int n = next_fragment(link->download, link->transfer, packet.bytes);
+    if (n <= 0)
+        return false;
+    packet.size = n;
+    return xQueueSend(link->downlink, &packet, 0) == pdTRUE;
+}
+
+bool reply_document(int slot, int id, int ri, uint8_t transfer)
+{
+    document_t doc = document_info(&cfg.files[id - 1]);
+    link_t *link = &links[slot];
+    cancel_reply(link);
+    download_t *d = calloc(1, sizeof(*d));
+    if (!d)
+        return false;
+    FILE *file = open_document(id, doc.revision);
+    if (!start_download(d, file, doc.length, doc.escaped, ri)) {
+        if (file) fclose(file);
+        free(d);
+        return false;
+    }
+    link->download = d;
+    link->document = id;
+    link->transfer = transfer;
+    if (!queue_document(link) ||
+        esp_ieee802154_add_pending_addr(link->short_id, true) != ESP_OK) {
+        cancel_reply(link);
+        return false;
+    }
+    link->expires = esp_timer_get_time() + 15000000;
+    return true;
 }
 
 void reply_data(int slot, uint8_t service, uint8_t transfer, const char *data, size_t len)
@@ -578,6 +636,10 @@ void app_main(void)
         }
 #endif
         int64_t now = esp_timer_get_time();
+#ifdef NEOLAB_STANDALONE
+        expire_uploads(now);
+        expire_stage(now);
+#endif
         if (deadline && now >= deadline) {
             deadline = 0;
             if (paired_mode) {
@@ -609,6 +671,12 @@ void app_main(void)
                     packet_t sent;
                     xQueueReceive(link->downlink, &sent, 0);
                     link->retries = 0;
+#ifdef NEOLAB_STANDALONE
+                    if (link->download && !queue_document(link)) {
+                        if (link->download->pos < link->download->total)
+                            diagnostics(link - links, "document read", 503);
+                    }
+#endif
                     if (!uxQueueMessagesWaiting(link->downlink)) {
                         cancel_reply(link);
                     } else {

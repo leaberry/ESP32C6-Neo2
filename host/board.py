@@ -9,7 +9,7 @@ from .roster import validate
 
 def request(port, command):
     port.write((command + "\n").encode("ascii"))
-    line = port.read_until(b"\n", 200000)
+    line = port.read_until(b"\n", 620000)
     if not line.endswith(b"\n"):
         raise TimeoutError("No complete response from standalone NeoLab")
     return line.decode().rstrip("\r\n")
@@ -37,8 +37,23 @@ def open_board(device):
         raise
 
 
+def load_documents(port, state):
+    for doc in state["files"]:
+        if "revision" not in doc:
+            continue
+        parts = []
+        for offset in range(0, doc["length"], 1536):
+            chunk = request(port, f"BOOK {doc['id']} {doc['revision']} {offset}")
+            if not chunk.endswith(".") or len(chunk) != min(1536, doc["length"] - offset) + 1:
+                raise ValueError("Shelf changed during export")
+            parts.append(chunk[:-1])
+        doc["text"] = "".join(parts)
+    return state
+
+
 def export(port, path):
     state = json.loads(request(port, "STATE"))
+    load_documents(port, state)
     state.pop("wifi", None)
     with path.open("x", encoding="utf-8") as out:
         out.write('{"version":1,"site":')

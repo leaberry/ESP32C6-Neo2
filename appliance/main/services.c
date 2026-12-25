@@ -14,6 +14,11 @@
 
 typedef struct {
     char *data;
+    upload_t upload;
+    bool streaming;
+    int ri, error;
+    uint32_t crc;
+    char pending[32];
     unsigned length;
     int64_t updated;
     uint8_t transfer, service;
@@ -30,9 +35,11 @@ typedef struct {
 static client_t clients[16];
 static char body[MAX_REPLY + 1], wire[MAX_REPLY + 1];
 
+static void drop_request(int slot);
+
 void reset_client(int slot)
 {
-    free(clients[slot].data);
+    drop_request(slot);
     memset(&clients[slot], 0, sizeof(client_t));
 }
 
@@ -452,7 +459,7 @@ static int poll(int slot, const char *input)
     return 200;
 }
 
-static int files(int slot, client_t *c, const char *route, int hs, int ri, const char *input, size_t n)
+static int files(int slot, client_t *c, const char *route, int hs, int ri, size_t n)
 {
     if (EQ(route, "/receivefile") && !n) {
         if (hs < 0) {
@@ -474,6 +481,8 @@ static int files(int slot, client_t *c, const char *route, int hs, int ri, const
         }
         if (hs < 1 || hs > MAX_FILES || !cfg.files[hs - 1].published)
             return 404;
+        if (document_info(&cfg.files[hs - 1]).revision)
+            return reply_document(slot, hs, ri, c->transfer) ? 0 : 503;
         strcpy(body, "{nf{bd\\ ");
         char *p = body + strlen(body);
         for (const char *s = cfg.files[hs - 1].text; *s; s++) {
@@ -495,47 +504,7 @@ static int files(int slot, client_t *c, const char *route, int hs, int ri, const
         strcpy(body, "{nf\\i 1{nm\\ File}}");
         return 307;
     }
-    const char *start = "{nf\\i 1{nm\\ File}{bd\\ ";
-    if (n < strlen(start) + 2 || memcmp(input, start, strlen(start)) || memcmp(input + n - 2, "}}", 2))
-        return 400;
-    uint32_t crc = esp_crc32_le(0, (const uint8_t *)input, n);
-    if (!c->offered)
-        return c->file_ri == ri && c->last_file == crc ? 200 : 400;
-    char *text = malloc(n * 2 + 1);
-    if (!text)
-        return 503;
-    char *p = text;
-    for (size_t i = strlen(start); i < n - 2; i++) {
-        if (input[i] == '\\') {
-            if (++i >= n - 2 || !strchr("{}\\", input[i])) {
-                free(text);
-                return 400;
-            }
-        } else if (input[i] == '{' || input[i] == '}') {
-            free(text);
-            return 400;
-        }
-        uint8_t v = input[i];
-        if (v >= 128) {
-            *p++ = 0xc0 | (v >> 6);
-            *p++ = 0x80 | (v & 63);
-        } else
-            *p++ = v;
-    }
-    *p = 0;
-    cJSON *r = cJSON_CreateObject();
-    bool good = cJSON_AddStringToObject(r, "text", text) != NULL;
-    free(text);
-    if (!good) {
-        cJSON_Delete(r);
-        return 503;
-    }
-    if (!record(r, slot, "inbox", 0))
-        return 503;
-    c->offered = false;
-    c->last_file = crc;
-    c->file_ri = ri;
-    return 200;
+    return 400;
 }
 
 static int process(int slot, client_t *c, const char *route, int hs, int ri, char *p, int n)
@@ -547,7 +516,7 @@ static int process(int slot, client_t *c, const char *route, int hs, int ri, cha
     if (c->service == 1 && (EQ(route, "/asdev") || EQ(route, "/setua")))
         return 200;
     if (c->service == 70)
-        return files(slot, c, route, hs, ri, p, n);
+        return files(slot, c, route, hs, ri, n);
     if (c->service == 64 && EQ(route, "/act"))
         return poll(slot, p);
     if (c->service == 67 && EQ(route, "/auth") && strstr(p, "<KWH "))
@@ -600,6 +569,10 @@ static void dispatch(int slot, client_t *c)
     body[0] = 0;
     c->route[0] = 0;
     int code = process(slot, c, route, hs, ri, sep + 4, n);
+    if (!code) {
+        diagnostics(slot, route, 1200);
+        return;
+    }
     diagnostics(slot, *c->route ? c->route : route, code);
     if (code >= 400 && code != 1200)
         body[0] = 0;
@@ -607,6 +580,97 @@ static void dispatch(int slot, client_t *c)
                        (unsigned)strlen(body), body);
     if (len > 0 && len <= MAX_REPLY)
         reply_data(slot, c->service, c->transfer, wire, len);
+}
+
+
+static void drop_request(int slot)
+{
+    client_t *c = &clients[slot];
+    if (c->upload.file) {
+        fclose(c->upload.file);
+        remove(c->pending);
+    }
+    c->upload = (upload_t){0};
+    free(c->data);
+    c->data = NULL;
+    c->length = 0;
+    c->error = 0;
+    c->streaming = false;
+}
+
+void expire_uploads(int64_t now)
+{
+    for (int i = 0; i < 16; i++)
+        if (clients[i].length && now - clients[i].updated > 15000000)
+            drop_request(i);
+}
+
+static void upload_part(int slot, client_t *c, const uint8_t *bytes, size_t n, bool final)
+{
+    if (!c->error) {
+        c->crc = esp_crc32_le(c->crc, bytes, n);
+        c->error = accept_document(&c->upload, bytes, n);
+    }
+    if (!final)
+        return;
+    int code = c->error;
+    if (!code && c->upload.pos != c->upload.expected)
+        code = 400;
+    if (!code && !c->offered)
+        code = c->file_ri == c->ri && c->last_file == c->crc ? 200 : 400;
+    if (!code) {
+        bool saved = finish_inbox(c->upload.file, c->pending, slot);
+        c->upload.file = NULL;
+        if (!saved) {
+            remove(c->pending);
+            code = 503;
+        } else {
+            c->offered = false;
+            c->file_ri = c->ri;
+            c->last_file = c->crc;
+            code = 200;
+        }
+    }
+    diagnostics(slot, "/sendfile", code);
+    int len = snprintf(wire, sizeof(wire), "SDTP/1.0 %d\r\nri:%d\r\ncl:0\r\n\r\n", code, c->ri);
+    reply_data(slot, c->service, c->transfer, wire, len);
+    drop_request(slot);
+}
+
+// Divert only AlphaWord data, after the entire SDTP header arrives. Empty
+// handshakes and the other applets still use the bounded request parser.
+static bool start_upload(int slot, client_t *c, bool final)
+{
+    char *msg = c->data;
+    char *sep = strstr(msg, "\r\n\r\n");
+    const char line[] = "SDTP/1.0 /sendfile\r\n";
+    if (!sep || sep - msg > 1024 || strncmp(msg, line, sizeof(line) - 1))
+        return false;
+    *sep = 0;
+    int ri = header(msg, "\r\nri:"), n = header(msg, "\r\ncl:");
+    *sep = '\r';
+    if (ri < 0 || ri > 65535 || n <= 0)
+        return false;
+    c->streaming = true;
+    c->upload.expected = n;
+    c->ri = ri;
+    c->crc = 0;
+    if (n > MAX_TEXT * 2 + 24)
+        c->error = 413;
+    else if (!c->offered) {
+        if (c->file_ri != ri)
+            c->error = 400;
+    } else {
+        snprintf(c->pending, sizeof(c->pending), "/data/upload%d", slot);
+        if (!storage_room(n + 4096) || !(c->upload.file = fopen(c->pending, "w")) ||
+            fputs("{\"text\":\"", c->upload.file) == EOF)
+            c->error = 503;
+    }
+    size_t offset = sep + 4 - msg;
+    c->data = NULL;
+    upload_part(slot, c, (uint8_t *)msg + offset, c->length - offset, final);
+    free(msg);
+    return true;
 }
 
 void receive_data(int slot, const uint8_t *data, size_t n)
@@ -621,27 +685,25 @@ void receive_data(int slot, const uint8_t *data, size_t n)
         return;
     unsigned pos = data[5] | data[6] << 8 | data[7] << 16;
     size_t bytes = n - 8;
-    if (pos % CHUNK || pos + bytes > 16384 || ((pos == 0) != !!(data[2] & 2)) ||
+    if (pos % CHUNK || pos + bytes > (data[1] == 70 ? MAX_DOCUMENT_WIRE : 16384) || ((pos == 0) != !!(data[2] & 2)) ||
         (!(data[2] & 1) && bytes != CHUNK))
         return;
     int64_t now = esp_timer_get_time();
-    for (int i = 0; i < 16; i++)
-        if (clients[i].data && now - clients[i].updated > 15000000) {
-            free(clients[i].data);
-            clients[i].data = NULL;
-            clients[i].length = 0;
-        }
     client_t *c = &clients[slot];
     if (!pos) {
-        free(c->data);
-        c->data = NULL;
-        c->length = 0;
+        drop_request(slot);
         c->transfer = data[4];
         c->service = data[1];
     }
     if (c->transfer != data[4] || c->service != data[1] || pos != c->length)
         return;
-    if (esp_get_free_heap_size() < 32768 + bytes)
+    if (c->streaming) {
+        c->length += bytes;
+        c->updated = now;
+        upload_part(slot, c, data + 8, bytes, data[2] & 1);
+        return;
+    }
+    if (pos + bytes > 16384 || esp_get_free_heap_size() < 32768 + bytes)
         return;
     char *buf = realloc(c->data, pos + bytes + 1);
     if (!buf)
@@ -651,6 +713,8 @@ void receive_data(int slot, const uint8_t *data, size_t n)
     memcpy(buf + pos, data + 8, bytes);
     c->length = pos + bytes;
     buf[c->length] = 0;
+    if (c->service == 70 && c->length <= 1122 && start_upload(slot, c, data[2] & 1))
+        return;
     if (data[2] & 1) {
         dispatch(slot, c);
         free(c->data);

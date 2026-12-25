@@ -256,6 +256,30 @@ static esp_err_t web(httpd_req_t *req)
             return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err);
         return httpd_resp_sendstr(req, "{}");
     }
+    if (!strncmp(req->uri, "/document?", 10)) {
+        int id;
+        unsigned long revision;
+        if (sscanf(req->uri + 10, "id=%d&rev=%lu", &id, &revision) != 2)
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing document reference");
+        site_lock();
+        FILE *file = open_document(id, revision);
+        site_unlock();
+        if (!file)
+            return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "File changed. Refresh the shelf.");
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
+        char chunk[1400];
+        size_t n;
+        esp_err_t status = ESP_OK;
+        while ((n = fread(chunk, 1, sizeof(chunk), file))) {
+            web_activity();
+            status = httpd_resp_send_chunk(req, chunk, n);
+            if (status != ESP_OK)
+                break;
+        }
+        bool ok = !ferror(file) && status == ESP_OK;
+        fclose(file);
+        return ok ? httpd_resp_send_chunk(req, NULL, 0) : ESP_FAIL;
+    }
     if (!strcmp(req->uri, "/state")) {
         uint32_t last;
         char *s = snapshot(&last);
@@ -318,7 +342,7 @@ void portal_start(void)
     tcpip_callback_wait(start_counter, NULL);
     httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
     conf.stack_size = 8192;
-    conf.max_uri_handlers = 9;
+    conf.max_uri_handlers = 10;
     conf.open_fn = web_open;
     conf.recv_wait_timeout = 6;
     conf.send_wait_timeout = 2;
@@ -326,7 +350,7 @@ void portal_start(void)
     httpd_handle_t server = NULL;
     ESP_ERROR_CHECK(httpd_start(&server, &conf));
     const char *routes[] = {"/", "/state", "/history", "/change", "/wifi", "/wifi",
-                            "/favicon.svg", "/favicon.ico"};
+                            "/favicon.svg", "/favicon.ico", "/document"};
     for (int i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
         httpd_uri_t u = {.uri = routes[i], .method = i == 3 || i == 5 ? HTTP_POST : HTTP_GET, .handler = web};
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &u));
@@ -489,6 +513,22 @@ static void console(char *line)
         send_usb(result);
     } else if (!strcmp(line, "PAGE")) {
         send_usb(page);
+    } else if (!strncmp(line, "BOOK ", 5)) {
+        int id;
+        unsigned long rev, offset;
+        FILE *file = NULL;
+        if (sscanf(line + 5, "%d %lu %lu", &id, &rev, &offset) == 3 && offset < MAX_TEXT) {
+            site_lock();
+            file = open_document(id, rev);
+            site_unlock();
+        }
+        char block[1537];
+        size_t n = file && !fseek(file, offset, SEEK_SET) ? fread(block, 1, sizeof(block)-1, file) : 0;
+        if (file)
+            fclose(file);
+        block[n] = 0;
+        send_usb(block);
+        send_usb(".");
     } else if (!strncmp(line, "ROW ", 4)) {
         FILE *f = open_row(strtoul(line + 4, NULL, 10));
         if (f) {

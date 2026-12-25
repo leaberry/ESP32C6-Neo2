@@ -10,7 +10,8 @@
 
 #define MAX_STUDENTS 16
 #define MAX_FILES 8
-#define MAX_TEXT 1200
+#define INLINE_TEXT 1200
+#include "document.h"
 #define MAX_REPLY 3008
 
 typedef struct {
@@ -20,9 +21,24 @@ typedef struct {
 } student_t;
 
 typedef struct {
-    char title[17], text[MAX_TEXT + 1];
+    // Maintain the v1 NVS layout. Long documents use a tagged reference.
+    char title[17], text[INLINE_TEXT + 1];
     uint8_t published;
 } file_t;
+
+typedef struct {
+    uint32_t revision, length, escaped;
+    char preview[181];
+} document_t;
+
+document_t document_info(const file_t *file);
+FILE *open_document(int id, uint32_t revision);
+bool storage_room(size_t bytes);
+bool finish_inbox(FILE *f, const char *path, int slot);
+bool reply_document(int slot, int id, int ri, uint8_t transfer);
+bool sending_document(int id);
+void expire_uploads(int64_t now);
+void expire_stage(int64_t now);
 
 typedef struct {
     uint32_t version;

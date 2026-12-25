@@ -43,6 +43,13 @@ button.danger{background:#fae8e4;color:#922d21}.danger[type=submit]{background:#
 .option{display:flex;align-items:center;gap:8px;margin:9px 0}.option label{display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;padding:9px 4px}
 .option input[type=radio]{width:18px;height:18px;margin:0;accent-color:#14634e}.option:has(:checked) .answer{border-color:#14634e;background:#eff8ed}
 #questions button{font-size:13px;padding:6px 10px}.option .answer{min-width:0}
+dialog:has(#text){width:min(880px,96vw);padding:clamp(14px,3vw,25px)}
+.edit-head{align-items:end;gap:8px}.edit-head>div{flex:auto}.edit-head label{margin-top:4px}
+#text{height:clamp(180px,40dvh,65vh);font:17px/1.65 Georgia,serif;padding:16px;background:#fffefa}
+#text:focus{outline:2px solid #14634e;outline-offset:1px}
+#size-help,#text-issue{margin:6px 0 0;font-size:13px}#text-issue{color:#952d1b}
+#size-help.warn{background:#fff0c4;color:#644408;padding:8px;border-radius:6px}
+dialog:has(#text) .actions{margin-top:12px}
 </style></head><body>
 <header><div><div class="brand"><svg width="40" height="33" viewBox="0 0 42 34" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="2" y="2" width="38" height="30" rx="5"/><rect x="8" y="7" width="26" height="8" rx="1"/><path d="M8 21h4m3 0h4m3 0h4m3 0h5M12 26h18"/></svg>NeoLab <small id="site"></small></div>
 <div class="actions"><button class="line" id="refresh">Refresh</button><button class="line" id="export">Export site ↓</button></div></div>
@@ -339,7 +346,7 @@ function render(){
  const math=byType('math'),inbox=byType('inbox')
  let html=''
  if(tab===0)html=title('Writing shelf','Open a blank AlphaWord slot and press Cmd+O to choose a published file.',site.files.length<8?button('+ New file','file',0,''):'')+
- grid(site.files.map(f=>card('<div class="row"><h2>'+esc(f.title)+'</h2>'+tag(f.published?'Published':'Draft',f.published?'':'off')+'</div><div class="paper">'+esc(f.text.slice(0,180))+'</div><footer><small>'+f.text.length+' / 1200</small><div class="cell-actions">'+button('Edit file','file',f.id)+button('Delete','delete-file',f.id,'danger')+'</div></footer>')))
+ grid(site.files.map(f=>card('<div class="row"><h2>'+esc(f.title)+'</h2>'+tag(f.published?'Published':'Draft',f.published?'':'off')+'</div><div class="paper">'+esc(f.preview??f.text.slice(0,180))+'</div><footer><small>'+(f.length??f.text.length).toLocaleString('en-US')+' characters</small><div class="cell-actions">'+button('Edit file','file',f.id)+button('Delete','delete-file',f.id,'danger')+'</div></footer>')))
  if(tab===1)html=title('Inbox','Use Cmd+Send in AlphaWord. Download filenames use UTC. Refresh to see new arrivals.',inbox.length?'<div class="cell-actions">'+button('Download all (.zip)','zip',0,'')+button('Delete all','empty',0,'danger')+'</div>':'')+
  table(['Received','Device','Text',''],inbox.map(r=>[when(r),esc(deviceName(r)),esc(r.text.slice(0,35)),'<div class="cell-actions">'+button('Read','read',r.id)+button('Download','download',r.id)+button('Delete','delete-inbox',r.id,'danger')+'</div>']))
  if(tab===2)html=title('Students','Use aliases and disposable PINs. NEO radio traffic is unencrypted.',site.students.length<16?button('+ New student','student',0,''):'')+
@@ -400,7 +407,13 @@ function form(op,id,h,content,submit='Save',extra={}){
   e.submitter.disabled=true
   try{
    if(op==='practice')data=practiceData(data)
-   await api('/change',op==='admin'?{op,current:data.current,password:data.password,confirm:data.confirm}:{op,id,...data,...extra})
+   if(op==='file'){
+    const controls=[...m.querySelectorAll('input,button,textarea')]
+    controls.forEach(c=>c.disabled=true)
+    m.oncancel=e=>e.preventDefault()
+    try{await storeText({op,id,...data,...extra},e.submitter)}
+    finally{controls.forEach(c=>c.disabled=false);m.oncancel=null;e.submitter.textContent='Save'}
+   }else await api('/change',op==='admin'?{op,current:data.current,password:data.password,confirm:data.confirm}:{op,id,...data,...extra})
    m.close()
    if(op==='admin'){
     m.replaceChildren()
@@ -456,6 +469,89 @@ async function configureWifi(){
   if($('retry'))$('retry').onclick=()=>connect({retry:true})
  }catch(e){m.close();note('Wi-Fi setup unavailable. '+e.message)}
 }
+
+async function documentText(f){
+ if(!f?.revision)return f?.text??''
+ const res=await fetch('/document?id='+f.id+'&rev='+f.revision,{headers:{'X-NeoLab':'1'},cache:'no-store',signal:AbortSignal.timeout(60000)})
+ if(!res.ok)throw Error('Could not open this version. Refresh the shelf and try again.')
+ const text=await res.text()
+ if(text.length!==f.length)throw Error('Incomplete download. Please retry.')
+ return text
+}
+const longLimit=102400
+function textProblem(text){
+ if(text.length>longLimit)return 'Remove '+(text.length-longLimit).toLocaleString('en-US')+' characters to fit this file.'
+ const bad=text.search(/[^\x20-\x7e\n\r]/)
+ if(bad!==-1)return 'Unsupported character '+JSON.stringify(text[bad])+' at position '+(bad+1)+'. Use plain ASCII and straight quotes.'
+ return ''
+}
+async function storeText(cmd,submit){
+ const text=cmd.text.replace(/\r\n?/g,'\n')
+ const issue=textProblem(text)
+ if(issue)throw Error(issue)
+ if(text.length<=1200)return api('/change',{...cmd,text})
+ const token=crypto.getRandomValues(new Uint32Array(1))[0]>>>1||1
+ for(let offset=0;offset<text.length;offset+=1800){
+  submit.textContent='Saving '+Math.floor(offset*100/text.length)+'%'
+  await api('/change',{op:'file-part',id:cmd.id,token,offset,total:text.length,text:text.slice(offset,offset+1800)})
+ }
+ submit.textContent='Finishing…'
+ await api('/change',{...cmd,text:undefined,token})
+}
+async function editFile(id){
+ const f=site.files.find(x=>x.id===id)
+ const free=[1,2,3,4,5,6,7,8].find(n=>!site.files.some(x=>x.id===n))
+ const m=$('modal')
+ let value
+ try{
+  if(f?.revision)note('Opening '+f.title+'…')
+  value=f?.revision?await documentText(f):f?.text??''
+ }catch(err){note(err.message);return}
+ if(m.open||tab!==0)return
+ $('notice').hidden=true
+ form('file',id||free,f?'Edit file':'New file',
+  '<div class="row edit-head"><div>'+field('title','Display name',f?.title,'required maxlength="16"')+'</div>'+
+  '<input hidden type="file" id="pick-text" accept="text/plain,.txt"><button type="button" class="light" id="import-text">Import .txt</button>'+
+  '<button type="button" class="line" id="save-copy">Download .txt</button></div>'+
+  '<label for="text">AlphaWord text</label><textarea id="text" name="text" required placeholder="Write here or import a plain text file."></textarea>'+
+  '<div class="row"><small id="word-count"></small><small id="char-count"></small></div>'+
+  '<p id="size-help"></p><p id="text-issue" role="status"></p>'+
+  check('Publish on the writing shelf',f?.published??true),'Save',f?(f.revision?{revision:f.revision}:{}):{create:true})
+ const area=$('text'),title=$('f-title'),picker=$('pick-text')
+ area.value=value
+ const original=area.value
+ function count(){
+  const text=area.value,issue=textProblem(text)
+  const n=(text.match(/\S+/g)||[]).length
+  $('word-count').textContent=n.toLocaleString('en-US')+(n===1?' word':' words')
+  $('char-count').textContent=text.length.toLocaleString('en-US')+' / 102,400 characters'
+  $('size-help').textContent=text.length>51200?'This exceeds the usual 51,200-character limit. Check the NEO’s file size setting before opening it.':'Use printable ASCII and straight quotes. Each line break counts as one character.'
+  $('size-help').className=text.length>51200?'warn':''
+  $('text-issue').textContent=issue
+  m.querySelector('[type=submit]').disabled=!!issue
+ }
+ area.oninput=count
+ count()
+ $('import-text').onclick=()=>picker.click()
+ $('save-copy').onclick=()=>save((title.value.trim()||'AlphaWord')+'.txt',area.value)
+ picker.onchange=async()=>{
+  const file=picker.files[0]
+  picker.value=''
+  if(!file)return
+  if(file.size>longLimit*2+3){$('error').textContent='Choose a smaller plain text file.';return}
+  try{
+   const text=(await file.text()).replace(/\r\n?/g,'\n')
+   if(!area.isConnected||!m.open)return
+   if(text.length>longLimit||!text.length)throw Error('Choose a file with 1 to 102,400 characters.')
+   if(area.value&&area.value!==original&&!confirm('Replace your unsaved text with this file?'))return
+   area.value=text
+   if(!title.value)title.value=file.name.replace(/\.txt$/i,'').replace(/[^\x20-\x7e]|[{}\\]/g,'_').slice(0,16)
+   $('error').textContent=''
+   count()
+  }catch(err){$('error').textContent=err.message}
+ }
+}
+
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-go]')
  if(!b)return
@@ -486,17 +582,12 @@ document.addEventListener('click',e=>{
  }
  if(op==='delete-file'){
   const f=site.files.find(f=>f.id===id)
-  form(op,id,'Delete “'+f.title+'”?','<p>This removes the file from the writing shelf. Copies already on a NEO stay there. This cannot be undone.</p>','Delete',{title:f.title,text:f.text,enabled:f.published})
+  form(op,id,'Delete “'+f.title+'”?','<p>This removes the file from the writing shelf. Copies already on a NEO stay there. This cannot be undone.</p>','Delete',{title:f.title,text:f.text,revision:f.revision,enabled:f.published})
  }
  if(op==='delete-inbox'&&row?.type==='inbox'){
   form(op,id,'Delete inbox copy #'+id+'?','<p>NEO '+row.slot+' · '+esc(when(row))+'</p><pre>'+esc(row.text.slice(0,120))+'</pre><p>The original on the NEO stays there. This cannot be undone.</p>','Delete')
  }
- if(op==='file'){
-  const f=site.files.find(f=>f.id===id)
-  const free=[1,2,3,4,5,6,7,8].find(n=>!site.files.some(x=>x.id===n))
-  form(op,id||free,f?'Edit file':'New file',field('title','Display name',f?.title,'required maxlength="16"')+
-   '<label for="text">AlphaWord text</label><textarea id="text" name="text" required maxlength="1200">'+esc(f?.text)+'</textarea><small>Up to 1,200 printable ASCII characters. Use straight quotes.</small>'+check('Publish on the writing shelf',f?.published??true),'Save',f?{}:{create:true})
- }
+ if(op==='file')editFile(id)
  if(op==='student'){
   const s=site.students.find(s=>s.id===id)
   const free=Array.from({length:16},(_,i)=>i+1).find(n=>!site.students.some(x=>x.id===n))
@@ -518,6 +609,7 @@ $('export').onclick=async()=>{
  try{
   const s=await api('/state'),h=await api('/history')
   if(s.last!==h.length)throw Error('Data changed. Try exporting again.')
+  for(const f of s.files)if(f.revision)f.text=await documentText(f)
   delete s.wifi
   for(const row of h)if(!row.time&&row.boot===s.boot&&s.boot===site.boot)row.time=received(row)
   save('neolab-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify({version:1,site:s,history:h},null,2),'application/json')

@@ -33,6 +33,73 @@ static bool measure_records(void)
     return usage_valid;
 }
 
+
+// The tag can't occur in a v1 printable document. A new generation becomes
+// visible only after its bytes are closed and its NVS reference is committed.
+_Static_assert(sizeof(document_t) < INLINE_TEXT, "Document reference too large");
+
+document_t document_info(const file_t *file)
+{
+    document_t info = {0};
+    if (file->text[0] == 1)
+        memcpy(&info, file->text + 1, sizeof(info));
+    return info;
+}
+
+static void document_path(char path[32], int id, uint32_t revision)
+{
+    snprintf(path, 32, "/data/book%d-%08lx", id, (unsigned long)revision);
+}
+
+FILE *open_document(int id, uint32_t revision)
+{
+    if (id < 1 || id > MAX_FILES || !revision ||
+        document_info(&cfg.files[id - 1]).revision != revision)
+        return NULL;
+    char path[32];
+    document_path(path, id, revision);
+    return fopen(path, "r");
+}
+
+static void discard_version(int id, uint32_t revision)
+{
+    char path[32];
+    document_path(path, id, revision);
+    usage_valid = false;
+    remove(path);
+}
+
+// Only receiver-owned staging files and superseded generations are disposable.
+static void recover_documents(void)
+{
+    DIR *dir = opendir("/data");
+    if (!dir)
+        return;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        int id, consumed = 0;
+        unsigned long rev;
+        const char *name = entry->d_name;
+        if (sscanf(name, "book%d-%8lx%n", &id, &rev, &consumed) == 2 && !name[consumed] &&
+            id >= 1 && id <= MAX_FILES && document_info(&cfg.files[id - 1]).revision != rev)
+            discard_version(id, rev);
+        if (sscanf(name, "upload%d%n", &id, &consumed) == 1 && !name[consumed] &&
+            id >= 0 && id < 16) {
+            char path[32];
+            snprintf(path, sizeof(path), "/data/upload%d", id);
+            remove(path);
+        }
+    }
+    closedir(dir);
+}
+
+bool storage_room(size_t bytes)
+{
+    bool ok = measure_records() && used_bytes + bytes < volume_bytes - RECORD_RESERVE;
+    usage_valid = false;
+    return ok;
+}
+
 // Missing-file lookups walk the flash volume. Track the rN names we saw
 // at boot so history can open deletion markers directly.
 static uint8_t present[4096];
@@ -144,11 +211,6 @@ static bool save_edit(const settings_t *before)
         if (memcmp(&cfg.students[i], &before->students[i], sizeof(student_t))) {
             snprintf(key, sizeof(key), "s%d", i);
             return put(key, &cfg.students[i], sizeof(student_t));
-        }
-    for (int i = 0; i < MAX_FILES; ++i)
-        if (memcmp(&cfg.files[i], &before->files[i], sizeof(file_t))) {
-            snprintf(key, sizeof(key), "f%d", i);
-            return put(key, &cfg.files[i], sizeof(file_t));
         }
     return true;
 }
@@ -263,6 +325,7 @@ void site_init(void)
         fs.format_if_mount_failed = true;
         ESP_ERROR_CHECK(esp_vfs_littlefs_register(&fs));
     }
+    recover_documents();
     if (!measure_records() || volume_bytes != p->size)
         abort();
     DIR *d = opendir("/data");
@@ -319,10 +382,13 @@ bool check_storage(void)
     return remove(path) == 0 && ok;
 }
 
-bool record(cJSON *row, int slot, const char *type, int student)
+static bool store_record(cJSON *row, int slot, const char *type, int student,
+                         FILE *stream, const char *pending)
 {
-    if (!row)
+    if (!row) {
+        if (stream) fclose(stream);
         return false;
+    }
     uint32_t id = last_record + 1;
     time_t now = time(NULL);
     cJSON_AddNumberToObject(row, "id", id);
@@ -343,11 +409,22 @@ bool record(cJSON *row, int slot, const char *type, int student)
     }
     char *json = cJSON_PrintUnformatted(row);
     cJSON_Delete(row);
-    if (!json)
+    if (!json) {
+        if (stream) fclose(stream);
         return false;
+    }
     char path[28];
     snprintf(path, sizeof(path), "/data/r%lu", (unsigned long)id);
-    bool ok = save_row(path, json);
+    bool ok;
+    if (stream) {
+        // The upload already wrote the JSON text field. Append metadata
+        // under the site lock so concurrent uploads get distinct record IDs.
+        usage_valid = false;
+        ok = strstr(json, "\"type\":\"inbox\"") && strstr(json, "\"slot\":") &&
+             strstr(json, "\"id\":") && fprintf(stream, "\",%s", json + 1) > 0 && !ferror(stream);
+        ok = fclose(stream) == 0 && ok && rename(pending, path) == 0;
+    } else
+        ok = save_row(path, json);
     free(json);
     if (ok) {
         last_record = id;
@@ -362,6 +439,16 @@ bool record(cJSON *row, int slot, const char *type, int student)
         }
     }
     return ok;
+}
+
+bool record(cJSON *row, int slot, const char *type, int student)
+{
+    return store_record(row, slot, type, student, NULL, NULL);
+}
+
+bool finish_inbox(FILE *stream, const char *path, int slot)
+{
+    return store_record(cJSON_CreateObject(), slot, "inbox", 0, stream, path);
 }
 
 void diagnostics(int slot, const char *route, int status)
@@ -422,7 +509,13 @@ cJSON *state(void)
         cJSON *p = cJSON_CreateObject();
         cJSON_AddNumberToObject(p, "id", i + 1);
         cJSON_AddStringToObject(p, "title", f->title);
-        cJSON_AddStringToObject(p, "text", f->text);
+        document_t info = document_info(f);
+        if (info.revision) {
+            cJSON_AddNumberToObject(p, "revision", info.revision);
+            cJSON_AddNumberToObject(p, "length", info.length);
+            cJSON_AddStringToObject(p, "preview", info.preview);
+        } else
+            cJSON_AddStringToObject(p, "text", f->text);
         cJSON_AddBoolToObject(p, "published", f->published);
         cJSON_AddItemToArray(files, p);
     }
@@ -453,6 +546,150 @@ static bool plain(const char *s, size_t max, bool lines)
             return false;
     }
     return true;
+}
+
+
+// Dashboard and USB both submit ordered pieces. Keep the file open between
+// requests so LittleFS doesn't copy the last block on every append.
+static struct {
+    FILE *out;
+    int id, token, total;
+    document_t info;
+    int64_t deadline;
+} stage;
+
+static void clear_stage(void)
+{
+    if (stage.out) {
+        fclose(stage.out);
+        discard_version(stage.id, stage.info.revision);
+    }
+    memset(&stage, 0, sizeof(stage));
+}
+
+void expire_stage(int64_t now)
+{
+    if (stage.out && now >= stage.deadline)
+        clear_stage();
+}
+
+static const char *file_part(cJSON *cmd)
+{
+    int id = number(cmd, "id"), token = number(cmd, "token");
+    int offset = number(cmd, "offset"), total = number(cmd, "total");
+    const char *part = str(cmd, "text");
+    size_t len = strlen(part);
+    if (id < 1 || id > MAX_FILES || token <= 0 || offset < 0 ||
+        total <= INLINE_TEXT || total > MAX_TEXT || offset + len > total ||
+        !plain(part, 1800, true))
+        return "Check the document length and use printable ASCII text.";
+    if (!offset) {
+        if (stage.out && stage.token != token)
+            return "Another file is saving. Wait 30 seconds and try again.";
+        clear_stage();
+        if (!storage_room(total + 8192))
+            return "Not enough room to save a new copy.";
+        stage.id = id;
+        stage.token = token;
+        stage.total = total;
+        uint32_t old = document_info(&cfg.files[id - 1]).revision;
+        do {
+            stage.info.revision = esp_random() & INT32_MAX;
+        } while (!stage.info.revision || stage.info.revision == old);
+        char path[32];
+        document_path(path, id, stage.info.revision);
+        stage.out = fopen(path, "w");
+        if (!stage.out)
+            return "Could not start saving.";
+    }
+    if (!stage.out || stage.id != id || stage.token != token || stage.total != total ||
+        stage.info.length != offset)
+        return "Transfer interrupted. Save the document again.";
+    stage.deadline = esp_timer_get_time() + 30000000;
+    for (; *part; part++) {
+        char ch = *part == '\n' ? '\r' : *part;
+        if (stage.info.length < sizeof(stage.info.preview) - 1)
+            stage.info.preview[stage.info.length] = ch;
+        stage.info.length++;
+        stage.info.escaped += strchr("{}\\", ch) ? 2 : 1;
+        if (fputc(ch, stage.out) == EOF) {
+            clear_stage();
+            return "Storage full. The original is unchanged.";
+        }
+    }
+    usage_valid = false;
+    return NULL;
+}
+
+static const char *edit_file(cJSON *cmd, bool deleting)
+{
+    int id = number(cmd, "id");
+    if (id < 1 || id > MAX_FILES)
+        return "Unknown file";
+    file_t *f = &cfg.files[id - 1];
+    document_t old = document_info(f);
+    bool enabled = cJSON_IsTrue(cJSON_GetObjectItem(cmd, "enabled"));
+    const char *title = str(cmd, "title"), *text = str(cmd, "text");
+    int token = number(cmd, "token");
+    bool staged = !deleting && token > 0;
+    const char *err = NULL;
+    file_t next = {0};
+    if (sending_document(id))
+        err = "A NEO is opening this file. Try again after the transfer.";
+    else if (number(cmd, "revision") != old.revision ||
+             (f->title[0] && cJSON_IsTrue(cJSON_GetObjectItem(cmd, "create"))))
+        err = "File changed. Refresh before editing.";
+    else if (deleting) {
+        if (!f->title[0] || strcmp(f->title, title) || f->published != enabled ||
+            (!old.revision && strcmp(f->text, text)))
+            err = "File changed. Refresh before deleting.";
+    } else if (!plain(title, 16, false) || (!staged && !plain(text, INLINE_TEXT, true))) {
+        err = "Check the title and use printable ASCII characters.";
+    } else {
+        for (int i = 0; i < MAX_FILES; i++)
+            if (i != id - 1 && !strcasecmp(cfg.files[i].title, title))
+                err = "Title in use";
+        strcpy(next.title, title);
+        next.published = enabled;
+        if (staged) {
+            if (!stage.out || token != stage.token || id != stage.id ||
+                stage.info.length != stage.total)
+                return "Incomplete file. Save the document again.";
+            next.text[0] = 1;
+            memcpy(next.text + 1, &stage.info, sizeof(stage.info));
+        } else {
+            strcpy(next.text, text);
+            for (char *p = next.text; *p; p++)
+                if (*p == '\n')
+                    *p = '\r';
+        }
+    }
+    if (err) {
+        if (staged && token == stage.token)
+            clear_stage();
+        return err;
+    }
+    if (staged) {
+        bool ok = !ferror(stage.out);
+        int closed = fclose(stage.out);
+        stage.out = NULL;
+        usage_valid = false;
+        if (!ok || closed) {
+            discard_version(id, stage.info.revision);
+            return "Could not finish saving the document.";
+        }
+    }
+    char key[12];
+    snprintf(key, sizeof(key), "f%d", id - 1);
+    if (memcmp(f, &next, sizeof(next)) && !put(key, &next, sizeof(next))) {
+        if (staged)
+            discard_version(id, stage.info.revision);
+        return "Could not save the document settings.";
+    }
+    *f = next;
+    if (old.revision)
+        discard_version(id, old.revision);
+    return NULL;
 }
 
 static const char *update(cJSON *cmd)
@@ -495,32 +732,6 @@ static const char *update(cJSON *cmd)
         s->level = level;
         s->goal = 90;
         s->enabled = active;
-    } else if (!strcmp(op, "delete-file")) {
-        if (id < 1 || id > MAX_FILES)
-            return "Unknown file";
-        file_t *f = &cfg.files[id - 1];
-        if (!f->title[0] || strcmp(f->title, str(cmd, "title")) || strcmp(f->text, str(cmd, "text")) ||
-            f->published != active)
-            return "File changed. Refresh before deleting.";
-        memset(f, 0, sizeof(*f));
-    } else if (!strcmp(op, "file")) {
-        if (id < 1 || id > MAX_FILES)
-            return "Unknown file";
-        file_t *f = &cfg.files[id - 1];
-        if (f->title[0] && cJSON_IsTrue(cJSON_GetObjectItem(cmd, "create")))
-            return "Slot taken. Refresh before adding a file.";
-        const char *title = str(cmd, "title"), *body = str(cmd, "text");
-        if (!plain(title, 16, false) || !plain(body, MAX_TEXT, true))
-            return "Check the title and use 1 to 1200 printable ASCII characters";
-        for (int i = 0; i < MAX_FILES; i++)
-            if (i != id - 1 && !strcasecmp(cfg.files[i].title, title))
-                return "Title in use";
-        strcpy(f->title, title);
-        strcpy(f->text, body);
-        f->published = active;
-        for (char *p = f->text; *p; p++)
-            if (*p == '\n')
-                *p = '\r';
     } else if (!strcmp(op, "poll")) {
         const char *prompt = str(cmd, "prompt");
         if (!plain(prompt, 60, false) || cfg.poll >= 9999)
@@ -574,6 +785,10 @@ const char *change(cJSON *cmd)
     if (!cJSON_IsObject(cmd))
         return "Expected JSON";
     const char *op = str(cmd, "op");
+    if (!strcmp(op, "file-part"))
+        return file_part(cmd);
+    if (!strcmp(op, "file") || !strcmp(op, "delete-file"))
+        return edit_file(cmd, !strcmp(op, "delete-file"));
     if (!strcmp(op, "practice") || !strcmp(op, "delete-practice"))
         return reading_change(cmd);
     if (!strcmp(op, "device")) {

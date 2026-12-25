@@ -27,14 +27,18 @@ ROWS = [dict(id=1, type="inbox", text="A\rB\x81", slot=1),
 
 FIXTURE = r"""
 const changes=[],downloads=[],calls=[]
+let failPiece=false
+const longText="abc{}\\ \r".repeat(12800)
 window.fetch=async(url,opts)=>{
  calls.push(url)
  if(opts.headers['X-NeoLab']!=='1')throw Error('Missing request header')
+ if(url==='/document?id=3&rev=77')return {ok:true,text:async()=>longText}
  if(url==='/wifi'&&!opts.body)return {ok:true,json:async()=>({
   hostname:'NeoLab-test',networks:['Wi-Fi & Co','"><img src=x>'],default_admin:initial.default_admin,saved:true,error:''
  })}
  if(opts.body){
   const change=JSON.parse(opts.body)
+  if(change.op==='file-part'&&failPiece)return {ok:false,text:async()=>'Test storage failure'}
   changes.push(change)
   if(change.op==='clock')return new Promise(()=>{})
   if(change.op==='admin')initial.default_admin=false
@@ -217,6 +221,34 @@ async function exercise(){
  await tick()
  equal(changes.at(-1).id,1)
  equal(changes.at(-1).create,true)
+ initial.files.push({id:3,title:'Large',preview:longText.slice(0,180),length:102400,revision:77,published:true})
+ await reload()
+ choose('file',3)
+ await tick()
+ const area=$('text')
+ equal(area.value,longText.replaceAll('\r','\n'))
+ equal($('word-count').textContent,'12,800 words')
+ equal($('size-help').className,'warn')
+ const submit=$('modal').querySelector('[type=submit]')
+ area.value+='!'
+ area.oninput()
+ equal(submit.disabled,true)
+ area.value=area.value.slice(0,-1)
+ area.oninput()
+ failPiece=true
+ submit.click()
+ await tick()
+ equal($('error').textContent,'Test storage failure')
+ equal(area.value.length,102400)
+ failPiece=false
+ submit.click()
+ await tick()
+ equal(changes.at(-1).revision,77)
+ const parts=changes.filter(c=>c.op==='file-part')
+ equal(parts.map(p=>p.text).join(''),area.value)
+ equal(parts.every((p,i)=>p.offset===1800*i&&p.token===changes.at(-1).token),true)
+ await $('export').onclick()
+ equal(JSON.parse(await downloads.at(-1).text()).site.files.at(-1).text,longText)
  equal(document.querySelector('[data-go=wifi]'),null)
  initial.wifi_mode='setup'
  initial.default_admin=true
@@ -278,7 +310,7 @@ def run(browser):
         path.write_text(page, encoding="utf-8")
         p = subprocess.run([browser, "--headless", "--disable-gpu", "--disable-extensions",
                             "--no-first-run", "--disable-background-networking",
-                            f"--user-data-dir={folder}/profile", "--virtual-time-budget=10000",
+                            f"--user-data-dir={folder}/profile", "--virtual-time-budget=120000",
                             "--dump-dom", path.as_uri()], capture_output=True, timeout=45, check=True)
         match = re.search(rb"<body>DASHBOARD_OK ([^<]+)</body>", p.stdout)
         if not match:
