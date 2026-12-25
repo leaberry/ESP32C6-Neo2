@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -8,6 +9,21 @@ from host.archive import unpack
 
 
 class TestBoard(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("NEOLAB_TEST_PORT"), "Optional standalone C6 check")
+    def test_firmware_capacity(self):
+        from host.board import open_board, request
+        with open_board(os.environ["NEOLAB_TEST_PORT"]) as port:
+            state = json.loads(request(port, "STATE"))
+        self.assertLess(4096, state["app_bytes"])
+        self.assertLessEqual(state["app_bytes"], state["slot_bytes"])
+        self.assertEqual(state["slot_bytes"], 2 * 1024 * 1024)
+        if state["flash_mb"] >= 8:
+            self.assertIn(state["slot"], ("ota_0", "ota_1"))
+            self.assertEqual(state["ota_size"], state["slot_bytes"])
+        else:
+            self.assertEqual(state["ota_size"], 0)
+            self.assertEqual(state["slot"], "factory")
+
     def test_export_and_extract(self):
         entries = [
             {"site":"Home", "files":[{"text":"a\rb"}], "last":2},

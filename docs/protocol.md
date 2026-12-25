@@ -268,7 +268,9 @@ entries for students, shelf files, device names, pairing, names and polls.
 Edits update just the affected entry. Unchanged edits, Wi-Fi samples,
 clock sync and lesson previews require no settings writes. Earlier firmware
 that only reads the baseline cannot see newer edits.
-The records partition at 0x230000 stores numbered JSON files.
+
+The records partition stores numbered JSON files. It starts at 0x430000
+on the 8 MB layout and 0x230000 on the 4 MB layout.
 The receiver writes each new entry to a temporary file and renames it before
 acknowledging success. An unreadable nonblank partition stops startup.
 
