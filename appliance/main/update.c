@@ -27,6 +27,17 @@ static const esp_partition_t *target(void)
     return NULL;
 }
 
+static uint32_t image_bytes;
+
+void measure_firmware(void)
+{
+    const esp_partition_t *app = esp_ota_get_running_partition();
+    const esp_partition_pos_t pos = {.offset = app->address, .size = app->size};
+    esp_image_metadata_t meta = {0};
+    if (esp_image_get_metadata(&pos, &meta) == ESP_OK)
+        image_bytes = meta.image_len;
+}
+
 void firmware_info(cJSON *out)
 {
     const esp_app_desc_t *app = esp_app_get_description();
@@ -37,6 +48,8 @@ void firmware_info(cJSON *out)
     cJSON_AddStringToObject(out, "build_id", hash);
     cJSON_AddStringToObject(out, "slot", esp_ota_get_running_partition()->label);
     cJSON_AddNumberToObject(out, "flash_mb", flash_mb());
+    cJSON_AddNumberToObject(out, "app_bytes", image_bytes);
+    cJSON_AddNumberToObject(out, "slot_bytes", esp_ota_get_running_partition()->size);
     cJSON_AddNumberToObject(out, "ota_size", next ? next->size : 0);
 #ifdef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
     esp_ota_img_states_t state;

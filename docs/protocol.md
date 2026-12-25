@@ -284,13 +284,21 @@ can partially complete. The browser creates the inbox ZIP in memory.
 
 ## Firmware layout
 
-The 8 MB layout divides the former 2 MiB application into two 1 MiB
-slots at 0x10000 and 0x110000. IDF's OTA selection pages at 0xd000 and
-0xe000 use the last 8 KiB of the old default NVS partition. Check these
-pages before migrating a board with other NVS data. The separate site
-and history volumes keep their original sizes and offsets. The 4 MB
-layout has a factory application, no OTA selection pages, and a shorter
-record partition ending at 0x400000.
+The 8 MB layout keeps the OTA selection pages at 0xd000 and 0xe000.
+The two 2 MiB applications start at 0x10000 and 0x230000. The 128 KiB
+settings partition sits between them at 0x210000. Records occupy
+0x430000 through 0x7fffff. The 4 MB layout retains a 2 MiB factory
+application, no OTA selection pages and records ending at 0x400000.
+
+The USB migration checks the exact old and new partition tables.
+It moves the original ota_1 image from 0x110000 to 0x230000. Existing
+SPIFFS page numbers remain relative to the start of the records partition.
+Each 4096-byte block stores its length-dependent magic at byte 252,
+followed by the erase count. Both volumes end at the same address, so the
+magic at each physical address remains valid. We preserve that word and
+copy the rest of each logical block, including its erase count. The tool
+rejects any data in the discarded tail and writes the table last.
+An interrupted migration requires USB recovery from the private backup.
 
 Only the 8 MB build registers POST /update. It requires X-NeoLab and an
 explicit X-NeoLab-Admin Basic credential on both networks. The default

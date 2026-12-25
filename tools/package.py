@@ -5,6 +5,10 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+TABLE_HASH = {
+    4: "351543f3a5af0df45fffbae3b2d23b274aef8f000a42466784461acca74dbb9b",
+    8: "6dc0e2dcca914e379fedab3162f02c1eb423c03ed5ff3ed01c9d6b4eeee812c6",
+}
 SETUP = ("host/__init__.py", "host/board.py", "host/roster.py", "host/archive.py",
          "tools/wifi.ps1", "README.md")
 FLASH = """NeoLab {version} for ESP32-C6 with {size} MB flash and native USB
@@ -43,11 +47,13 @@ def read_build(build, size):
     if size == 8:
         expected["0xd000"] = files[3]
     image = inputs["neolab.bin"]
+    if digest(inputs[files[1]]) != TABLE_HASH[size]:
+        raise ValueError(f"Unexpected {size} MB partition table. Rebuild before packaging.")
     if targets != expected or f"--flash_size {size}MB" not in commands[0]:
         raise ValueError(f"Unexpected {size} MB flash instructions")
     if (image[0] != 0xe9 or image[3] >> 4 != {4: 2, 8: 3}[size] or image[12:14] != b"\r\0"
             or image[80:87] != b"neolab\0" or image[23] != 1
-            or len(image) > (0x100000 if size == 8 else 0x200000)
+            or len(image) > 0x200000
             or hashlib.sha256(image[:-32]).digest() != image[-32:]):
         raise ValueError(f"Unexpected {size} MB application")
     version = image[48:80].split(b"\0")[0].decode()
@@ -65,8 +71,10 @@ def package(out):
     for size, (version, inputs) in builds.items():
         if size == 8:
             (out / "neolab.bin").write_bytes(inputs["neolab.bin"])
-            note = ("For 8 MB and larger boards. Once the dual-slot layout is installed,\n"
-                    "choose Receiver > Update firmware and upload only neolab.bin.")
+            note = ("For 8 MB and larger boards with two 2 MiB slots. If your site uses\n"
+                    "1 MiB slots, stop here and follow the USB migration in README.md.\n"
+                    "Flashing this table directly can make your history inaccessible.\n"
+                    "For future updates, upload only neolab.bin under Receiver > Update firmware.")
         else:
             note = "4 MB boards use USB for every update."
         with ZipFile(out / f"neolab-esp32c6-{size}mb.zip", "x", ZIP_DEFLATED) as archive:
@@ -74,6 +82,8 @@ def package(out):
                 archive.writestr(name, data)
             for name in SETUP:
                 archive.write(ROOT / name, name)
+            if size == 8:
+                archive.write(ROOT / "host/migrate.py", "host/migrate.py")
             archive.writestr("FLASH.txt", FLASH.format(version=version, size=size, note=note))
             archive.writestr("SHA256SUMS", "".join(f"{digest(data)}  {name}\n"
                                                   for name, data in inputs.items()))

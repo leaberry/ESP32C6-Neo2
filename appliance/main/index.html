@@ -64,7 +64,7 @@ const table=(cols,list)=>list.length?'<div class="table"><table><thead><tr>'+col
 const summary=items=>'<div class="summary">'+items.map(([v,k])=>'<span><b>'+esc(v)+'</b>'+esc(k)+'</span>').join('')+'</div>'
 const when=r=>received(r)?new Date(received(r)*1000).toLocaleString():'Undated #'+r.id
 const byType=t=>rows.filter(r=>r.type===t).reverse()
-const fmt=n=>(n/1024).toFixed(1)+' KB'
+const fmt=n=>n>=1048576?(n/1048576).toFixed(2)+' MiB':(n/1024).toFixed(1)+' KiB'
 function note(s){clearTimeout(toast);$('notice').textContent=s;$('notice').hidden=false;toast=setTimeout(()=>$('notice').hidden=true,5000)}
 async function api(url,cmd){
  const stop=new AbortController()
@@ -182,11 +182,19 @@ function receiverInfo(){
   if(Number.isFinite(w.average))signal+='<br>Recent average '+w.average+' dBm<br>Range '+w.low+' to '+w.high+' dBm'
   signal+='<br>Disconnects since boot · '+w.drops
  }
+ let usage=''
+ if(site.slot_bytes&&site.app_bytes){
+  usage='<br>Image · '+fmt(site.app_bytes)+' of '+fmt(site.slot_bytes)
+  if(site.ota_size){
+   const free=site.ota_size-site.app_bytes
+   usage+='<br>Room for OTA growth · '+fmt(free)+' ('+Math.round(100*free/site.ota_size)+'%)'
+  }
+ }
  const update=site.ota_size?(site.default_admin?'Change the default password to enable updates.':site.verifying?'Checking this update. Refresh in a few seconds.':button('Update firmware','update')):'USB updates only'
  return grid([
   card('<h2>'+(home?'Home Wi-Fi':'Setup Wi-Fi')+'</h2><p>'+esc(w.ssid)+' · Channel '+esc(w.channel)+'<br>IP · '+esc(w.ip)+'<br>MAC · '+esc(w.mac)+'<br>Host · '+esc(w.hostname)+'</p>'),
   card('<h2>'+(home?'Signal strength':'Access point')+'</h2><p>'+signal+'</p><small>'+(home?'Samples every five seconds for up to a minute. Tap Refresh for the latest reading.':'Router signal readings appear on home Wi-Fi.')+'</small>'),
-  card('<h2>Firmware</h2><p>'+esc(site.build)+'<br>Build ID · '+esc(site.build_id)+'<br>ESP32-C6 · '+site.flash_mb+' MB · '+esc(site.slot)+'</p><footer>'+update+'</footer>')])
+  card('<h2>Firmware</h2><p>'+esc(site.build)+'<br>Build ID · '+esc(site.build_id)+'<br>ESP32-C6 · '+site.flash_mb+' MB · '+esc(site.slot)+usage+'</p><footer>'+update+'</footer>')])
 }
 function updateFirmware(){
  const m=$('modal')
@@ -347,7 +355,7 @@ function render(){
  if(tab===5)html=title('Receiver',site.wifi_mode==='home'?'Connected through your home network. Use USB to change Wi-Fi.':'Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+receiverInfo()+
  grid([card('<h2>'+esc(site.site)+'</h2><p>NEO network · '+esc(site.network)+'<br>Radio channel · 20<br>Paired devices · '+site.devices.length+' / 16</p><footer>'+button('Pair a NEO','pair')+'</footer>'),
  card('<h2>Dashboard login</h2><p>Username · <b>admin</b><br>'+(site.default_admin?'Change the default password to protect your classroom.':'Your dashboard and Wi-Fi passwords are separate.')+'</p><footer>'+button('Change password','admin')+'</footer>'),
- card('<h2>Storage</h2><p>'+fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+(site.last-(site.removed||0))+' records saved on flash</p><small>Export a copy regularly. Exports omit passwords, PINs and device addresses.</small>')])+
+ card('<h2>Classroom records</h2><p>'+fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+(site.last-(site.removed||0))+' records saved on flash</p><small>Export a copy regularly. Exports omit passwords, PINs and device addresses.</small>')])+
  (site.pairing?'<div class="summary">Pairing is open. On one NEO, search for networks and select '+esc(site.network)+'. Refresh to check enrollment.</div>':'')+
  table(['Device','Name','Last contact',''],site.devices.map(d=>['NEO '+d.slot,esc(d.name||'—'),d.age<0?'No activity':d.age+'s ago',button('Rename','device',d.slot)]))+
  '<p style="margin-top:16px">Last request · '+esc(site.status||'None since startup')+'</p>'

@@ -299,6 +299,7 @@ static esp_err_t web(httpd_req_t *req)
 
 void portal_start(void)
 {
+    measure_firmware();
     uint8_t mac[6];
     ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP));
     snprintf(ssid, sizeof(ssid), "NeoLab-%02X%02X", mac[4], mac[5]);

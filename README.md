@@ -67,13 +67,16 @@ On Windows, the equivalent build and flash command is
 `.\tools\idf.ps1 appliance -B build-usb -DNEOLAB_USB_ONLY=ON -p COM3 build flash`.
 To build without flashing, omit `-p COM3` and `flash`.
 
-**Upgrading an earlier 8 MB site** takes one full USB flash to install the
-new bootloader, partition table, OTA selection data and application. Export
-the site first and save its passwords. Use the matching package and
-`@flash_args` as described in FLASH.txt. The original NeoLab settings and
-record partitions stay in place. Never erase the chip during an upgrade.
-If building from a checkout with an old `appliance/sdkconfig`, save it
-outside the project and regenerate it from the new defaults.
+The 8 MB build reserves **two 2 MiB slots**. The receiver runs one
+image while the other slot holds an update or the previous build.
+**Receiver → Firmware** shows how much larger the next image can be.
+**Classroom records** shows the separate history budget. Settings have
+their own 128 KiB partition.
+
+If you have an older site, check its slot size before flashing. A wireless
+update only replaces the application. **Do not flash the new partition
+table directly over a site with 1 MiB slots.** Follow the
+[USB migration](#usb-migration-from-1-mib-slots) first.
 
 For a wireless update, finish active sessions and export the site. Open
 **Receiver**, change the default password if needed and choose **Update
@@ -101,6 +104,43 @@ generated password with `python -m host.board access --port COM3` **before**
 upgrading. The new USB tool and setup page show whether the default is in
 use. Neither can retrieve a custom password. Changing it leaves the setup
 network password, home Wi-Fi settings and student PINs alone.
+
+## USB migration from 1 MiB slots
+
+Use this once on an 8 MB NeoLab C6 running the original dual-slot firmware.
+Keep the NEOs idle, close serial monitors and leave USB power connected.
+The migration keeps the settings and both installed builds. It moves the
+second image and shortens the records partition from 5.8125 to 3.8125 MiB.
+The receiver reserves space for filesystem overhead and garbage collection.
+Its new history budget is about 2.62 MiB.
+
+From the extracted **8 MB package** in an ESP-IDF 5.5.5 terminal, replace
+COM3 with the native USB port. Choose a new, private backup folder.
+The full backup contains passwords, PINs and student work. Keep it out of
+Git and off shared drives.
+
+```sh
+python -m host.migrate backup --port COM3 --folder local/backup
+python -m host.migrate plan --port COM3 --folder local/backup
+python -m host.migrate apply --port COM3 --folder local/backup
+```
+
+From a source checkout, build without flashing first. Add
+`--table appliance/build/partition_table/partition-table.bin` to the commands.
+The backup and plan steps only read the board or local files. Stop if
+either fails. The tool refuses an unfamiliar layout or any occupied blocks
+in the part being removed. It cannot migrate a pre-OTA site.
+
+Apply checks the board against the backup, writes changed sectors, verifies
+the full flash and compares the site and every history entry after restart.
+Once that passes, install the new **neolab.bin** through the dashboard.
+Before resuming class, repeat the comparison with
+`python -m host.migrate check --port COM3 --folder local/backup`.
+
+If a write is interrupted, keep the backup, reconnect the same board and
+run the same command with `recover` in place of `apply`. Recovery restores
+the affected sectors from the backup. Only use it for an interrupted
+migration, before any further use of the site.
 
 ## Wi-Fi setup
 
