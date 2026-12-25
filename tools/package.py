@@ -10,13 +10,17 @@ TABLE_HASH = {
     8: "05d4ecbc8410945696892726188519a196bf7ddd367275c0dfffe1407a9d66a6",
 }
 SETUP = ("host/__init__.py", "host/board.py", "host/roster.py", "host/archive.py",
-         "host/migrate.py", "host/littlefs.py", "tools/wifi.ps1", "README.md")
+         "host/migrate.py", "host/littlefs.py", "tools/wifi.ps1", "README.md",
+         "docs/receiver.md", "docs/classroom.md", "docs/build.md", "docs/evidence.md",
+         "docs/lab-log.md", "docs/protocol.md", "docs/status.md", "docs/usb-host.md",
+         "examples/Story.txt", "docs/screenshots/files.png",
+         "docs/screenshots/progress.png")
 FLASH = """NeoLab {version} for ESP32-C6 with {size} MB flash and native USB
 
 {note}
 
 If your current firmware starts with nl1-, follow the LittleFS migration
-in README.md first. Direct flashing will leave old records unreadable.
+in docs/receiver.md first. Direct flashing will leave old records unreadable.
 
 Export your site and save its passwords. USB flashing replaces the application,
 bootloader and partition table. Use a blank board or the matching NeoLab layout.
@@ -30,7 +34,7 @@ python -m host.board access --port COM3
 
 Join the private setup network printed by the second command and open
 http://192.168.4.1/ or run pwsh -NoProfile -STA -File ./tools/wifi.ps1 -Port COM3
-On a new site, sign in as admin with 0000. Change that password under Receiver.
+On a new site, change the admin password from 0000 under Receiver.
 Updates keep your existing dashboard login. See README.md for site setup.
 """
 
@@ -54,7 +58,7 @@ def read_build(build, size):
         raise ValueError(f"Unexpected {size} MB partition table. Rebuild before packaging.")
     if targets != expected or f"--flash_size {size}MB" not in commands[0]:
         raise ValueError(f"Unexpected {size} MB flash instructions")
-    if (image[0] != 0xe9 or image[3] >> 4 != {4: 2, 8: 3}[size] or image[12:14] != b"\r\0"
+    if (len(image) < 4096 or image[0] != 0xe9 or image[3] >> 4 != {4: 2, 8: 3}[size] or image[12:14] != b"\r\0"
             or image[80:87] != b"neolab\0" or image[23] != 1
             or len(image) > 0x200000
             or hashlib.sha256(image[:-32]).digest() != image[-32:]):
@@ -65,6 +69,23 @@ def read_build(build, size):
     return version, inputs
 
 
+def write_package(out, size, version, inputs):
+    if size == 8:
+        (out / "neolab.bin").write_bytes(inputs["neolab.bin"])
+        note = ("For 8 MB and larger LittleFS boards with two 2 MiB slots.\n"
+                "For future updates, upload only neolab.bin under Receiver > Update firmware.")
+    else:
+        note = "4 MB boards use USB for every update."
+    with ZipFile(out / f"neolab-esp32c6-{size}mb.zip", "x", ZIP_DEFLATED) as archive:
+        for name, data in inputs.items():
+            archive.writestr(name, data)
+        for name in SETUP:
+            archive.write(ROOT / name, name)
+        archive.writestr("FLASH.txt", FLASH.format(version=version, size=size, note=note))
+        archive.writestr("SHA256SUMS", "".join(f"{digest(data)}  {name}\n"
+                                              for name, data in inputs.items()))
+
+
 def package(out):
     builds = {size: read_build(ROOT / "appliance" / folder, size)
               for size, folder in ((8, "build"), (4, "build-usb"))}
@@ -72,20 +93,7 @@ def package(out):
         raise ValueError("Reconfigure both builds from the same revision")
     out.mkdir(parents=True, exist_ok=False)
     for size, (version, inputs) in builds.items():
-        if size == 8:
-            (out / "neolab.bin").write_bytes(inputs["neolab.bin"])
-            note = ("For 8 MB and larger LittleFS boards with two 2 MiB slots.\n"
-                    "For future updates, upload only neolab.bin under Receiver > Update firmware.")
-        else:
-            note = "4 MB boards use USB for every update."
-        with ZipFile(out / f"neolab-esp32c6-{size}mb.zip", "x", ZIP_DEFLATED) as archive:
-            for name, data in inputs.items():
-                archive.writestr(name, data)
-            for name in SETUP:
-                archive.write(ROOT / name, name)
-            archive.writestr("FLASH.txt", FLASH.format(version=version, size=size, note=note))
-            archive.writestr("SHA256SUMS", "".join(f"{digest(data)}  {name}\n"
-                                                  for name, data in inputs.items()))
+        write_package(out, size, version, inputs)
     checks = [f"{digest(p.read_bytes())}  {p.name}\n" for p in sorted(out.iterdir())]
     (out / "SHA256SUMS").write_text("".join(checks), encoding="ascii")
     print("Packaged", builds[8][0], "in", out)

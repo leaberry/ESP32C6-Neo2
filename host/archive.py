@@ -11,10 +11,14 @@ def unpack(source: Path, dest: Path):
         raise ValueError("Unknown or incomplete site export")
     if [row["id"] for row in rows] != list(range(1, len(rows) + 1)):
         raise ValueError("Expected consecutive record numbers")
+    # Early exports omitted the slot. Newer shelves can have gaps after deletion.
+    slots = [file.get("id", i) for i, file in enumerate(site["files"], 1)]
+    if any(type(i) is not int or not 1 <= i <= 8 for i in slots) or len(set(slots)) != len(slots):
+        raise ValueError("Invalid or duplicate shelf slot")
     dest.mkdir(parents=True, exist_ok=False)
     (dest / "site.json").write_text(json.dumps(site, indent=2), encoding="utf-8")
     (dest / "history.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
-    for i, file in enumerate(site["files"], 1):
+    for i, file in zip(slots, site["files"]):
         (dest / f"shelf-{i}.txt").write_text(file["text"].replace("\r", "\n"), encoding="utf-8")
     fields = ["id", "time", "slot", "student", "login", "type", "level", "work", "correct",
               "total", "ms", "goal", "lesson", "wpm", "errors", "target", "limit", "poll", "answer",

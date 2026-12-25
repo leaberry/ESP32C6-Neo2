@@ -204,5 +204,5 @@ Add `--dwell 31` to cycle channels 11 through 25. Replay the saved MAC commands
 with `.\tools\neo.ps1 replay local/enroll/frames.pcap`. Application data stays
 out of the PCAP. Run logs can still identify devices. Keep them private.
 
-See the [status](../PLAN.md), [bench log](lab-log.md) and
+See the [status](status.md), [bench log](lab-log.md) and
 [protocol notes](protocol.md) for hardware evidence and test limits.

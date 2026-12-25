@@ -1,0 +1,79 @@
+name: Build NeoLab firmware
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Unit tests and protocol regressions
+        run: python3 -m unittest discover -s tests -v
+      - name: Dashboard regression tests
+        run: python3 tests/dashboard.py google-chrome
+
+  compile:
+    needs: test
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [8, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and verify with ESP-IDF 5.5.5
+        env:
+          SIZE: ${{ matrix.size }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$SIZE" == 8 ]]; then options+=(--symbols); fi
+          docker run --rm -v "$PWD:/project" -w /project \
+            -e GITHUB_REF_NAME -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/project \
+            espressif/idf:v5.5.5 python tools/build.py --size "$SIZE" --out dist "${options[@]}"
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ESP32C6-Neo2-${{ matrix.size }}mb
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: compile
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: ESP32C6-Neo2-8mb
+          path: release-assets
+      - name: Verify and publish the 8 MB build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd release-assets && sha256sum --check SHA256SUMS.txt)
+          grep -Fx "Commit $GITHUB_SHA" release-assets/BUILD-INFO.txt
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          args=(--generate-notes)
+          if [[ -f "$notes" ]]; then args=(--notes-file "$notes"); fi
+          gh release create "$GITHUB_REF_NAME" release-assets/* \
+            --verify-tag --repo "$GITHUB_REPOSITORY" "${args[@]}" \
+            --title "NeoLab for AlphaSmart NEO 2 $GITHUB_REF_NAME"

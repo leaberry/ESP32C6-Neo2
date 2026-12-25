@@ -499,10 +499,11 @@ document.addEventListener('click',e=>{
  }
  if(op==='student'){
   const s=site.students.find(s=>s.id===id)
-  form(op,id||site.students.length+1,s?'Edit student':'New student',
+  const free=Array.from({length:16},(_,i)=>i+1).find(n=>!site.students.some(x=>x.id===n))
+  form(op,id||free,s?'Edit student':'New student',
     field('login','Login alias',s?.login,'required maxlength="16" pattern="[a-z0-9]+" autocomplete="off"')+
     field('pin',s?'New PIN (leave blank to keep)':'Disposable PIN','','type="password" inputmode="numeric" pattern="[0-9]{4,8}" autocomplete="new-password" '+(s?'':'required'))+
-    '<small>Use 4 to 8 digits. Never reuse a personal PIN.</small><label for="level">MathFacts assignment</label><select name="level" id="level">'+assignments.map((label,i)=>'<option value="'+(i+1)+'" '+(i+1===s?.level?'selected':'')+'>'+label+'</option>').join('')+'</select><small>20 cards per session. Only answers within 90 seconds count.</small>'+check('Allow login',s?.enabled??true))
+    '<small>Use 4 to 8 digits. Never reuse a personal PIN.</small><label for="level">MathFacts assignment</label><select name="level" id="level">'+assignments.map((label,i)=>'<option value="'+(i+1)+'" '+(i+1===s?.level?'selected':'')+'>'+label+'</option>').join('')+'</select><small>20 cards per session. Only answers within 90 seconds count.</small>'+check('Allow login',s?.enabled??true),'Save',s?{}:{create:true})
  }
  if(op==='site')form(op,0,'Receiver settings',field('site','Classroom name',site.site,'required maxlength="32"')+field('network','NEO network name',site.network,'required maxlength="8" pattern="[A-Za-z0-9]+"')+'<small>After renaming, search for networks again. Your Wi-Fi name stays the same.</small>')
  if(op==='pair')form(op,0,'Pair one NEO','<p>Keep other devices idle. Select Search for Networks on the new NEO and choose '+esc(site.network)+' within 45 seconds. The first new device to request a connection joins the roster.</p>','Start pairing')

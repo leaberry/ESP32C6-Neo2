@@ -288,3 +288,15 @@ submissions. Python verified every name, CRC and text. The simulated
 two-batch deletion kept a later arrival and a math result. No classroom
 records were deleted for this test. The 4 MB build and layout were checked
 without a physical 4 MB board. Rollback after a failed boot was not induced.
+
+## LittleFS and USB migration
+
+On the 8 MB board we verified a full flash backup, moved the existing SPIFFS
+site to two 2 MiB application slots and installed an OTA update into the
+relocated second slot. The subsequent LittleFS conversion installed
+`nl2-71612f4` in both slots. All eight history entries matched byte for byte,
+including the two deletion markers. A temporary file passed the write,
+rename, read and delete check. After startup all 131,072 bytes of the settings
+partition matched the backup. A second boot, the dashboard and the USB
+console all returned the same classroom. The receiver rejected a previous
+SPIFFS application, a 4 MB application and its own build as OTA candidates.

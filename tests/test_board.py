@@ -56,6 +56,23 @@ class TestBoard(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 unpack(output,folder / "files")
 
+    def test_shelf_gaps_and_invalid_slots(self):
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp) / "site.json"
+            for n, ids in enumerate(([2, 7], [2, 2], [9], ["../a"], [True])):
+                dest = Path(tmp) / str(n)
+                files = [{"id": i, "text": "Hello"} for i in ids]
+                source.write_text(json.dumps({"version": 1, "site": {"last": 0, "files": files},
+                                              "history": []}))
+                if n == 0:
+                    unpack(source, dest)
+                    self.assertEqual(sorted(p.name for p in dest.glob("shelf-*.txt")),
+                                     ["shelf-2.txt", "shelf-7.txt"])
+                else:
+                    with self.assertRaises(ValueError):
+                        unpack(source, dest)
+                    self.assertFalse(dest.exists())
+
     def test_invalid_export(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "input"

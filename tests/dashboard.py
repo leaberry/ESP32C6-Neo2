@@ -91,6 +91,15 @@ async function exercise(){
  document.querySelector('button[type="submit"]').click()
  await tick()
  equal(changes[2],{op:'student',id:1,login:'test1',pin:'',level:8,enabled:true})
+ initial.students.push({id:3,login:'test3',level:2,enabled:true})
+ await reload()
+ choose('student',0)
+ $('f-login').value='test2'
+ $('f-pin').value='1234'
+ $('level').value='3'
+ document.querySelector('button[type="submit"]').click()
+ await tick()
+ equal(changes[3],{op:'student',id:2,login:'test2',pin:'1234',level:3,enabled:true,create:true})
  choose('tab',3)
  await tick()
  choose('detail',2)
@@ -120,7 +129,7 @@ async function exercise(){
  await tick()
  choose('delete-inbox',1)
  choose('close')
- equal(changes.length,3)
+ equal(changes.length,4)
  choose('delete-inbox',1)
  document.querySelector('button[type="submit"]').click()
  await tick()

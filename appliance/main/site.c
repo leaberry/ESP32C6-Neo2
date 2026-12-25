@@ -473,6 +473,8 @@ static const char *update(cJSON *cmd)
         if (id < 1 || id > MAX_STUDENTS)
             return "Unknown student";
         student_t *s = &cfg.students[id - 1];
+        if (s->login[0] && cJSON_IsTrue(cJSON_GetObjectItem(cmd, "create")))
+            return "Slot taken. Refresh before adding a student.";
         const char *login = str(cmd, "login"), *pin = str(cmd, "pin");
         int level = number(cmd, "level");
         if (!plain(login, 16, false) ||

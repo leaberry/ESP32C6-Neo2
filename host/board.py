@@ -92,7 +92,7 @@ def main():
         elif args.action == "status":
             s = json.loads(request(port, "STATE"))
             print(s["site"],s["network"],len(s["devices"]),"devices,",s["last"],"records,",
-                  s["heap"],"bytes free,",s["status"])
+                  s["heap"],"bytes of free RAM,",s["status"])
         elif args.action == "check":
             print(request(port, "CHECK"))
         elif args.action == "radio":

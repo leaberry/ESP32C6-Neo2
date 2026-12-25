@@ -1,6 +1,7 @@
 /vendor-private/
 /references/
 /local/
+/dist/
 /firmware/build*/
 /firmware/sdkconfig
 /firmware/sdkconfig.old
