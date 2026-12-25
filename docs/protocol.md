@@ -227,6 +227,14 @@ for a streamed array of records and POST /change for edits. All three require
 the X-NeoLab header set to 1. The root page and API accept the board's own
 IPv4 address as Host. Wi-Fi admission controls access to the dashboard.
 
+GET / includes a snapshot of /state encoded as base64 inside a plain text
+script element. This keeps the browser from interpreting a file's text as
+markup. The browser draws Files immediately and sends its clock update
+in the background. The update includes load_ms, elapsed browser time from
+navigation until the first render call finishes. It excludes the later
+history request. Inbox, Students and Progress fetch history when the count
+changes or a tab first needs the data.
+
 The settings partition at 0x210000 holds a versioned NVS blob and the
 current votes. The records partition at 0x230000 stores numbered JSON files.
 The receiver writes each new entry to a temporary file and renames it before
@@ -234,7 +242,7 @@ acknowledging success. An unreadable nonblank partition stops startup.
 
 The standalone USB console accepts one ASCII command per line. STATE and
 ROW n return JSON. CHECK requests /state on the C6 itself. PAGE returns
-the embedded HTML. POST followed by a JSON object uses the same settings
+the HTML template without site data. POST followed by a JSON object uses the same settings
 handler as the dashboard. PAIR followed by a 16-digit hexadecimal address
 adds a roster entry. ACCESS returns private Wi-Fi credentials. Keep console
 output out of captures and Git.
@@ -244,8 +252,9 @@ The C6 has one shared RF path. See Espressif's
 Before a phone joins, the main loop alternates roughly 27 ms of NEO
 reception with 29 ms for Wi-Fi. New clients get 1.2 seconds to obtain an
 address. With a phone connected, the receiver switches to medium priority
-for 73 ms of NEO reception followed by 12 ms for Wi-Fi. A recognized NEO
-packet extends listening by 220 ms for the next fragment.
+for 73 ms of NEO reception followed by 20 ms for Wi-Fi. A recognized NEO
+packet extends listening by 220 ms for the next fragment. A new HTTP
+connection or request gives Wi-Fi up to 550 ms once the NEO burst ends.
 
 USB command RADIO reports counters since boot. Searches count beacon replies
 attempted, associations count requests, polls count data requests and

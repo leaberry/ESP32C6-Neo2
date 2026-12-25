@@ -149,3 +149,19 @@ searches, one association request, 11 polls, 14 fragments and 13 successful
 transmissions. It recorded no queue drops, transmit failures or Wi-Fi
 disconnects. These counters cannot measure packets missed while listening
 on the other channel.
+
+## Dashboard load time
+
+With the 73/12 ms schedule, the phone sometimes spent over ten seconds
+on the connection screen. The browser was waiting for three consecutive
+requests before the first render. One onboard HTTP check timed out during
+this trial even though the phone stayed connected.
+
+Application SHA-256
+`a0a0f116c351c27a6de4a3be013a30163b1d9b3bd36fef16ea66ff5cc7976e1e`
+includes the file list in the first response, defers the clock update
+and requests history on demand. A headless Chrome test left the clock
+request unanswered and verified the shelf rendered with no history request.
+The same test checked both Inbox download formats and the JSON export.
+After the update, the phone rejoined and USB checks confirmed all three
+published files and the returned copy of Hello.

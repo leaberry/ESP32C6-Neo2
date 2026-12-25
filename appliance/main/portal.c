@@ -5,6 +5,7 @@
 #include "esp_timer.h"
 #include "driver/usb_serial_jtag.h"
 #include "lwip/sockets.h"
+#include "mbedtls/base64.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdatomic.h>
@@ -14,7 +15,28 @@ static char ssid[24];
 static unsigned page_views;
 static atomic_uint probes, joins, leases, disconnects, last_reason, last_join;
 static atomic_bool ap_started;
+static atomic_uint last_web;
+static unsigned load_ms;
 static int64_t wifi_until;
+
+static void web_activity(void)
+{
+    last_web = xTaskGetTickCount();
+}
+
+bool web_active(void)
+{
+    unsigned at = last_web;
+    return at && (unsigned)xTaskGetTickCount() - at < pdMS_TO_TICKS(550);
+}
+
+static esp_err_t web_open(httpd_handle_t server, int sock)
+{
+    web_activity();
+    int yes = 1;
+    setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
+    return ESP_OK;
+}
 
 bool phone_connected(void)
 {
@@ -62,10 +84,35 @@ static char *snapshot(uint32_t *last)
     *last = last_record;
     cJSON_AddNumberToObject(s, "uptime", esp_timer_get_time() / 1000000);
     cJSON_AddNumberToObject(s, "views", page_views);
+    cJSON_AddNumberToObject(s, "load_ms", load_ms);
     site_unlock();
     char *json = cJSON_PrintUnformatted(s);
     cJSON_Delete(s);
     return json;
+}
+
+// Base64 keeps user text out of the HTML parser, including closing script tags.
+static esp_err_t dashboard(httpd_req_t *req)
+{
+    static const char marker[] = "<script id=\"initial\" type=\"text/plain\">";
+    const char *at = strstr(page, marker);
+    if (!at)
+        return ESP_FAIL;
+    at += sizeof(marker) - 1;
+    uint32_t last;
+    char *json = snapshot(&last);
+    if (!json)
+        return ESP_FAIL;
+    size_t n = strlen(json), cap = 4 * ((n + 2) / 3) + 1, written = 0;
+    unsigned char *data = malloc(cap);
+    bool ok = data && !mbedtls_base64_encode(data, cap, &written, (const unsigned char *)json, n);
+    free(json);
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    ok = ok && httpd_resp_send_chunk(req, page, at - page) == ESP_OK &&
+         httpd_resp_send_chunk(req, (char *)data, written) == ESP_OK &&
+         httpd_resp_sendstr_chunk(req, at) == ESP_OK;
+    free(data);
+    return ok ? httpd_resp_send_chunk(req, NULL, 0) : ESP_FAIL;
 }
 
 static esp_err_t web(httpd_req_t *req)
@@ -77,12 +124,12 @@ static esp_err_t web(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    web_activity();
     if (!strcmp(req->uri, "/")) {
         site_lock();
         page_views++;
         site_unlock();
-        httpd_resp_set_type(req, "text/html; charset=utf-8");
-        return httpd_resp_sendstr(req, page);
+        return dashboard(req);
     }
     char header[16];
     if (httpd_req_get_hdr_value_str(req, "X-NeoLab", header, sizeof(header)) || strcmp(header, "1"))
@@ -103,6 +150,9 @@ static esp_err_t web(httpd_req_t *req)
         cJSON *cmd = cJSON_Parse(buf);
         site_lock();
         const char *err = change(cmd);
+        cJSON *ms = cJSON_GetObjectItemCaseSensitive(cmd, "load_ms");
+        if (!err && cJSON_IsNumber(ms) && ms->valueint >= 0)
+            load_ms = ms->valueint;
         site_unlock();
         cJSON_Delete(cmd);
         if (err)
@@ -122,23 +172,30 @@ static esp_err_t web(httpd_req_t *req)
     site_lock();
     last = last_record;
     site_unlock();
-    if (httpd_resp_sendstr_chunk(req, "[") != ESP_OK)
-        return ESP_FAIL;
-    char block[1024];
+    char block[1400] = "[";
+    size_t filled = 1;
     for (unsigned i = 1; i <= last; i++) {
         FILE *f = open_row(i);
         if (!f)
             return ESP_FAIL;
-        bool ok = i == 1 || httpd_resp_sendstr_chunk(req, ",") == ESP_OK;
-        size_t n;
-        while (ok && (n = fread(block, 1, sizeof(block), f)))
-            ok = httpd_resp_send_chunk(req, block, n) == ESP_OK;
+        bool ok = true;
+        if (i > 1)
+            block[filled++] = ',';
+        while (ok) {
+            filled += fread(block + filled, 1, sizeof(block) - filled, f);
+            if (filled < sizeof(block))
+                break;
+            web_activity();
+            ok = httpd_resp_send_chunk(req, block, filled) == ESP_OK;
+            filled = 0;
+        }
         ok = ok && !ferror(f);
         fclose(f);
         if (!ok)
             return ESP_FAIL;
     }
-    if (httpd_resp_sendstr_chunk(req, "]") != ESP_OK)
+    block[filled++] = ']';
+    if (httpd_resp_send_chunk(req, block, filled) != ESP_OK)
         return ESP_FAIL;
     return httpd_resp_send_chunk(req, NULL, 0);
 }
@@ -169,6 +226,9 @@ void portal_start(void)
     ESP_ERROR_CHECK(esp_wifi_start());
     httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
     conf.stack_size = 8192;
+    conf.open_fn = web_open;
+    conf.recv_wait_timeout = 2;
+    conf.send_wait_timeout = 2;
     conf.lru_purge_enable = true;
     httpd_handle_t server = NULL;
     ESP_ERROR_CHECK(httpd_start(&server, &conf));

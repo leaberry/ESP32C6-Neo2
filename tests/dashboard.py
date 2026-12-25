@@ -1,4 +1,5 @@
 """Run the embedded page in a scratch Chrome profile with synthetic records."""
+import base64
 import json
 from pathlib import Path
 import subprocess
@@ -15,10 +16,15 @@ ROWS = [dict(id=1, type="inbox", text="A\rB\x81", slot=1),
              work="P", ms=5000, goal=90, flags="1_1_1_1", times="1000_1000_1000_2000")]
 
 FIXTURE = r"""
-const changes=[],downloads=[]
+const changes=[],downloads=[],calls=[]
 window.fetch=async(url,opts)=>{
+ calls.push(url)
  if(opts.headers['X-NeoLab']!=='1')throw Error('Missing request header')
- if(opts.body)changes.push(JSON.parse(opts.body))
+ if(opts.body){
+  const change=JSON.parse(opts.body)
+  changes.push(change)
+  if(change.op==='clock')return new Promise(()=>{})
+ }
  return {ok:true,json:async()=>url==='/history'?results:initial}
 }
 URL.createObjectURL=blob=>{downloads.push(blob);return '#'}
@@ -31,6 +37,8 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,25))
 const equal=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error('Unexpected '+JSON.stringify(a))}
 async function exercise(){
  await tick()
+ equal(calls,['/change'])
+ equal($('main').querySelector('h1').textContent,'Writing shelf')
  choose('file',1)
  $('text').value='One\nTwo'
  document.querySelector('button[type="submit"]').click()
@@ -68,9 +76,12 @@ exercise().catch(e=>document.body.textContent='FAILED '+e.message)
 
 def run(browser):
     page = (ROOT / "appliance/main/index.html").read_text(encoding="utf-8")
+    marker = '<script id="initial" type="text/plain">'
+    seed = base64.b64encode(json.dumps(SITE).encode()).decode()
+    page = page.replace(marker, marker + seed, 1)
     fixture = f"const initial={json.dumps(SITE)},results={json.dumps(ROWS)}\n" + FIXTURE
     page = page.replace("<script>", "<script>" + fixture, 1)
-    page = page.replace("</script>", CHECK + "</script>", 1)
+    page = page.replace("</script></body>", CHECK + "</script></body>", 1)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         path = Path(folder) / "test.html"
         path.write_text(page, encoding="utf-8")

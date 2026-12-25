@@ -215,12 +215,13 @@ static void share_radio(int64_t now)
     bool pause;
     if (wifi_window()) pause = true;
     else if (now < listen_until || now < exclusive_until) pause = false;
+    else if (web_active()) pause = true;
     else if (now < next_switch) return;
     else pause = !asleep;
     if (pause == asleep) return;
     if (pause) {
         ESP_ERROR_CHECK(esp_ieee802154_sleep());
-        next_switch = now + (connected ? 12000 : 29000);
+        next_switch = now + (connected ? 20000 : 29000);
     } else {
         esp_ieee802154_coex_config_t config = esp_ieee802154_get_coex_config();
         config.txrx = now < boost_until ? IEEE802154_HIGH :

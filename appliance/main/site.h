@@ -42,6 +42,7 @@ extern long long last_seen[16];
 void site_init(void);
 void portal_start(void);
 bool wifi_window(void);
+bool web_active(void);
 bool phone_connected(void);
 void radio_report(char *buf, size_t size);
 void radio_test(bool exclusive);

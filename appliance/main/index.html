@@ -39,12 +39,13 @@ td:before{content:attr(data-label);color:#526b62;font-size:13px}td[data-label=""
 <div class="actions"><button class="line" id="refresh">Refresh</button><button class="line" id="export">Export site ↓</button></div></div>
 <nav id="tabs"></nav></header><main id="main">Connecting to the receiver…</main>
 <dialog id="modal"></dialog><div id="notice" role="status" hidden></div>
+<script id="initial" type="text/plain"></script>
 <script>
 'use strict'
 const $=id=>document.getElementById(id)
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';')
 const labels=['Files','Inbox','Students','Progress','Classroom','Receiver']
-let site,rows=[],tab=0,toast,downloading=false
+let site,rows=[],tab=0,toast,refreshId=0
 const button=(text,act,id='',style='light')=>'<button type="button" class="'+style+'" data-go="'+act+'" data-id="'+id+'">'+text+'</button>'
 const tag=(text,style='')=>'<span class="tag '+style+'">'+esc(text)+'</span>'
 const title=(h,p,cta='')=>'<div class="row"><div><h1>'+h+'</h1><p>'+esc(p)+'</p></div>'+cta+'</div>'
@@ -57,16 +58,33 @@ const byType=t=>rows.filter(r=>r.type===t).reverse()
 const fmt=n=>(n/1024).toFixed(1)+' KB'
 function note(s){clearTimeout(toast);$('notice').textContent=s;$('notice').hidden=false;toast=setTimeout(()=>$('notice').hidden=true,5000)}
 async function api(url,cmd){
- const res=await fetch(url,{method:cmd?'POST':'GET',headers:{'X-NeoLab':'1'},body:cmd?JSON.stringify(cmd):undefined,cache:'no-store'})
- if(!res.ok)throw Error(await res.text())
- return res.json()
+ const stop=new AbortController()
+ const timer=setTimeout(()=>stop.abort(),url==='/history'?120000:6000)
+ try{
+  const res=await fetch(url,{method:cmd?'POST':'GET',headers:{'X-NeoLab':'1'},body:cmd?JSON.stringify(cmd):undefined,cache:'no-store',signal:stop.signal})
+  if(!res.ok)throw Error(await res.text())
+  return await res.json()
+ }finally{clearTimeout(timer)}
 }
+const needsHistory=()=>[1,2,3].includes(tab)&&rows.length!==site.last
 async function reload(){
- if(downloading)return
- downloading=true
- try{site=await api('/state');if(rows.length!==site.last)rows=await api('/history');render()}
- catch(e){note('Reconnect to NeoLab Wi-Fi and refresh. '+e.message)}
- finally{downloading=false}
+ const id=++refreshId
+ try{
+  const state=await api('/state')
+  if(id!==refreshId)return
+  site=state
+  if(needsHistory()){
+   const history=await api('/history')
+   if(id!==refreshId)return
+   rows=history
+   site.last=rows.length
+  }
+  render()
+ }catch(e){
+  if(id!==refreshId)return
+  if(!site||needsHistory())$('main').textContent='Unable to load this view. Check your Wi-Fi and tap Refresh.'
+  note('Reconnect to NeoLab Wi-Fi and refresh. '+e.message)
+ }
 }
 function save(name,text,type='text/plain'){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
@@ -74,6 +92,7 @@ function save(name,text,type='text/plain'){
 function render(){
  $('site').textContent=site.site
  $('tabs').innerHTML=labels.map((l,i)=>button(l,'tab',i,i===tab?'active':'')).join('')
+ if(needsHistory()){$('main').textContent='Loading records…';return}
  const math=byType('math'),inbox=byType('inbox')
  let html=''
  if(tab===0)html=title('Writing shelf','Open a blank AlphaWord slot and press Cmd+O to choose a published file.',site.files.length<8?button('+ New file','file',0,''):'')+
@@ -164,5 +183,10 @@ $('export').onclick=async()=>{
   save('neolab-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify({version:1,site:s,history:h},null,2),'application/json')
  }catch(err){note(err.message)}
 }
-api('/change',{op:'clock',time:Math.floor(Date.now()/1000)}).catch(()=>{}).finally(reload)
+const initialData=$('initial').textContent
+if(initialData){
+ site=JSON.parse(atob(initialData))
+ render()
+}else reload()
+api('/change',{op:'clock',time:Math.floor(Date.now()/1000),load_ms:Math.round(performance.now())}).catch(()=>{})
 </script></body></html>
