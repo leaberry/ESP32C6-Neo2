@@ -118,12 +118,16 @@ function render(){
  table(['NEO','Current vote','Last request'],site.devices.map(d=>[d.slot,['Waiting','A','B'][d.vote],d.age<0?'No activity':d.age+'s ago']))
  if(tab===5)html=title('Receiver',site.wifi_mode==='home'?'Connected through your home network. Use USB to change Wi-Fi.':'Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+
  grid([card('<h2>'+esc(site.site)+'</h2><p>NEO network · '+esc(site.network)+'<br>Radio channel · 20<br>Paired devices · '+site.devices.length+' / 16</p><footer>'+button('Pair a NEO','pair')+'</footer>'),
+ card('<h2>Dashboard login</h2><p>Username · <b>admin</b><br>'+(site.default_admin?'Change the default password to protect your classroom.':'Your dashboard and Wi-Fi passwords are separate.')+'</p><footer>'+button('Change password','admin')+'</footer>'),
  card('<h2>Storage</h2><p>'+fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+(site.last-(site.removed||0))+' records saved on flash</p><small>Export a copy regularly. Exports omit passwords, PINs and device addresses.</small>')])+
  (site.pairing?'<div class="summary">Pairing is open. On one NEO, search for networks and select '+esc(site.network)+'. Refresh to check enrollment.</div>':'')+
  table(['Device','Last contact'],site.devices.map(d=>['NEO '+d.slot,d.age<0?'No activity':d.age+'s ago']))+
  '<p style="margin-top:16px">Last request · '+esc(site.status||'None since startup')+'</p>'
  if(site.wifi_mode==='setup'&&(tab===0||tab===5)){
   html='<div class="summary row"><span><b>Wi-Fi setup</b><br>Join your home network or keep using this private access point.</span>'+button('Set up Wi-Fi','wifi',0,'')+'</div>'+html
+ }
+ if(site.default_admin&&tab===0){
+  html='<div class="summary row"><span><b>Default password in use</b><br>Anyone on your home network who knows the default can open this dashboard.</span>'+button('Change password','admin',0,'')+'</div>'+html
  }
  $('main').innerHTML=html
  if(tab===3){$('filter').onchange=progress;progress()}
@@ -150,12 +154,28 @@ function form(op,id,h,content,submit='Save',extra={}){
  m.querySelector('form').onsubmit=async e=>{
   e.preventDefault()
   const data=Object.fromEntries(new FormData(e.target))
+  if(op==='admin'&&data.password!==data.confirm){
+   $('error').textContent='The new passwords do not match.'
+   $('f-confirm').focus()
+   return
+  }
   data.enabled=!!data.enabled
   if(op==='student'){data.goal=+data.goal;data.level=+data.level}
   e.submitter.disabled=true
   try{
-   await api('/change',{op,id,...data,...extra})
+   await api('/change',op==='admin'?{op,current:data.current,password:data.password,confirm:data.confirm}:{op,id,...data,...extra})
    m.close()
+   if(op==='admin'){
+    m.replaceChildren()
+    if(site.wifi_mode==='home'){
+     ++refreshId
+     document.body.innerHTML='<main><section class="card"><h1>Password changed</h1><p>Sign in as <b>admin</b> with your new password. Your Wi-Fi settings are unchanged.</p><a href="/">Sign in again</a></section></main>'
+    }else{
+     note('Dashboard password changed. Your Wi-Fi settings are unchanged.')
+     await reload()
+    }
+    return
+   }
    if(submit==='Delete'){
     if(op==='delete-file')site.files=site.files.filter(f=>f.id!==id)
     else {rows=rows.map(r=>r.id===id?{type:'deleted',id}:r);site.removed=++removed}
@@ -180,7 +200,7 @@ async function configureWifi(){
    '<label for="wifi-name">Network name</label><input id="wifi-name" name="ssid" list="nearby" maxlength="32" required autocomplete="off">'+
    '<datalist id="nearby">'+info.networks.map(n=>'<option value="'+esc(n)+'"></option>').join('')+'</datalist>'+
    field('password','Wi-Fi password','','type="password" minlength="8" maxlength="63" required autocomplete="off"')+
-   '<div class="summary"><div>Save this dashboard login before joining.<br>Username <strong>admin</strong><br>Password <code>'+esc(info.admin)+'</code></div></div>'+
+   '<div class="summary"><div>Sign in as <strong>admin</strong> with '+(info.default_admin?'the default password <code>0000</code>. For privacy, change it under Receiver before joining.':'your existing dashboard password.')+'</div></div>'+
    '<p>After setup, return to home Wi-Fi. Find <strong>'+esc(info.hostname)+'</strong> in your router’s clients and open its IP address using HTTP. If setup fails, reconnect to this access point.</p>'+
    '<div class="row actions">'+button('Cancel','close')+(info.saved?'<button type="button" id="retry" class="light">Retry saved</button>':'')+'<button type="submit">Join network</button></div></form>'
   const form=m.querySelector('form')
@@ -205,6 +225,17 @@ document.addEventListener('click',e=>{
  if(op==='tab'){tab=id;render();reload()}
  if(op==='close')$('modal').close()
  if(op==='wifi')configureWifi()
+ if(op==='admin'){
+  const attrs='type="password" required minlength="4" maxlength="63" '
+  form(op,0,'Change password','<p>Choose a unique password for the admin account. Your Wi-Fi settings and student PINs stay the same.</p>'+
+   '<input type="hidden" name="username" autocomplete="username" value="admin">'+
+   field('current','Current password'+(site.default_admin?' (default 0000)':''),'',attrs+'autocomplete="current-password"')+
+   field('password','New password','',attrs+'autocomplete="new-password"')+
+   '<small>Use 4 to 63 printable ASCII characters. Save your password somewhere private.</small>'+
+   field('confirm','Confirm new password','',attrs+'autocomplete="new-password"'),'Change password')
+  const fields=$('modal').querySelector('form')
+  $('modal').addEventListener('close',()=>fields.reset(),{once:true})
+ }
  if(op==='delete-file'){
   const f=site.files.find(f=>f.id===id)
   form(op,id,'Delete “'+f.title+'”?','<p>This removes the file from the writing shelf. Copies already on a NEO stay there. This cannot be undone.</p>','Delete',{title:f.title,text:f.text,enabled:f.published})

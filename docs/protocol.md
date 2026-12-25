@@ -226,8 +226,12 @@ The dashboard uses GET /state for settings and roster status, GET /history
 for a streamed array of records and POST /change for edits. All three require
 the X-NeoLab header set to 1. The root page and API accept the board's own
 IPv4 address as Host. Home mode also accepts its DHCP hostname and requires
-HTTP Basic authentication as admin. The dashboard password is generated
-separately from the private access point password.
+HTTP Basic authentication as admin. A fresh site uses `0000`. The
+`default_admin` flag in the snapshot tells the page when to warn the user.
+POST /change with `op` set to `admin` requires `current`, `password` and
+`confirm` in both modes. After a successful change, the next home request
+must use the new password. The USB HTTP check expects a 401 challenge in
+home mode and a state response on the setup access point.
 
 GET / includes a snapshot of /state encoded as base64 inside a plain text
 script element. This keeps the browser from interpreting a file's text as
@@ -269,21 +273,25 @@ This timing applies to the private setup AP. In home mode the C6 is a
 Wi-Fi station. The NEO radio listens continuously at low priority with
 ESP-IDF arbitration. NEO reception pauses during network transitions.
 
-The settings partition holds the home profile and admin password in a
-separate Wi-Fi namespace. The driver uses RAM for its working configuration.
+The settings partition holds the home profile and dashboard credentials in
+the Wi-Fi namespace. On first change the receiver replaces any older
+generated password with a salted PBKDF2-HMAC-SHA256 verifier in `login_v1`.
+It caches a digest in RAM after successful authentication. The Wi-Fi
+driver uses RAM for its working configuration.
 Boot and reconnection use a 20-second deadline that includes DHCP. The
 receiver replaces the saved profile only after a successful join. Failure
 starts a scan, stops station mode and brings up the private access point.
 The access point and home station never run simultaneously.
 
 Only the private access point offers GET and POST /wifi, both with the
-X-NeoLab header. GET supplies the scanned network list, dashboard password,
+X-NeoLab header. GET supplies the scanned network list, default login flag,
 hostname, failure message and presence of a saved profile. POST accepts
 a candidate or a request to retry the saved profile. The home passphrase
 is never returned. Keep setup traffic private.
 
-USB ADDRESS returns the current mode and IPv4 address. ADMIN and SETTINGS
-are private setup commands. JOIN takes a JSON object containing ssid and
+USB ADDRESS returns the current mode and IPv4 address. ADMIN returns
+`default` or `custom`. SETTINGS reports the same fields as GET /wifi.
+JOIN takes a JSON object containing ssid and
 password, or a retry or setup flag. Do not log these commands. The Wi-Fi
 scan and credentials are absent from STATE, history and site exports.
 

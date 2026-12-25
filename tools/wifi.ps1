@@ -107,8 +107,16 @@ $timer.Add_Tick({
         if ($script:checks -ge 2 -and $status -match '^home ([0-9.]+)$') {
             $ip = $Matches[1]
             $timer.Stop()
-            $notice.Text = "Connected. Open http://$ip/ on home Wi-Fi. Sign in as admin with the dashboard password below."
-            $password.Text = Invoke-ReceiverCommand 'ADMIN'
+            $notice.Text = "Connected. Open http://$ip/ on home Wi-Fi. Sign in as admin."
+            $login = Invoke-ReceiverCommand 'ADMIN'
+            $password.Text = switch ($login) {
+                'default' {
+                    $notice.Text += ' Change the default password under Receiver.'
+                    '0000'
+                }
+                'custom' { 'Use your existing dashboard password' }
+                default { $login }
+            }
             $password.UseSystemPasswordChar = $false
             $password.Enabled = $true
             $password.ReadOnly = $true

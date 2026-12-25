@@ -1,5 +1,6 @@
 #include "site.h"
 #include "network.h"
+#include "admin.h"
 #include "esp_http_server.h"
 #include "esp_wifi.h"
 #include "esp_mac.h"
@@ -119,6 +120,7 @@ static char *snapshot(uint32_t *last)
     cJSON_AddNumberToObject(s, "views", page_views);
     cJSON_AddNumberToObject(s, "load_ms", load_ms);
     cJSON_AddStringToObject(s, "wifi_mode", network_label());
+    cJSON_AddBoolToObject(s, "default_admin", admin_default());
     site_unlock();
     char *json = cJSON_PrintUnformatted(s);
     cJSON_Delete(s);
@@ -149,16 +151,6 @@ static esp_err_t dashboard(httpd_req_t *req)
     return ok ? httpd_resp_send_chunk(req, NULL, 0) : ESP_FAIL;
 }
 
-static void authorization(char *output, size_t capacity)
-{
-    char pair[40];
-    size_t n;
-    snprintf(pair, sizeof(pair), "admin:%s", network_admin());
-    strcpy(output, "Basic ");
-    ESP_ERROR_CHECK(mbedtls_base64_encode((unsigned char *)output + 6, capacity - 6, &n,
-                                         (unsigned char *)pair, strlen(pair)));
-}
-
 static esp_err_t web(httpd_req_t *req)
 {
     http_requests++;
@@ -180,10 +172,9 @@ static esp_err_t web(httpd_req_t *req)
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
     if (mode == NET_HOME) {
-        char expected[64], supplied[64];
-        authorization(expected, sizeof(expected));
+        char supplied[100];
         if (httpd_req_get_hdr_value_str(req, "Authorization", supplied, sizeof(supplied)) != ESP_OK ||
-            strcmp(expected, supplied)) {
+            !admin_authorized(supplied)) {
             httpd_resp_set_status(req, "401 Unauthorized");
             httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"NeoLab\"");
             return httpd_resp_sendstr(req, "Sign in as admin using the dashboard password.");
@@ -224,9 +215,18 @@ static esp_err_t web(httpd_req_t *req)
         }
         buf[used] = 0;
         cJSON *cmd = cJSON_Parse(buf);
+        bool nul_escape = strstr(buf, "\\u0000") != NULL;
         memset(buf, 0, used);
         if (setup) {
             const char *err = network_configure(cmd);
+            cJSON_Delete(cmd);
+            if (err)
+                return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err);
+            return httpd_resp_sendstr(req, "{}");
+        }
+        const char *op = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cmd, "op"));
+        if (op && !strcmp(op, "admin")) {
+            const char *err = nul_escape ? "Invalid password character." : admin_change(cmd);
             cJSON_Delete(cmd);
             if (err)
                 return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err);
@@ -332,7 +332,7 @@ static void send_usb(const char *s)
 static bool check_http(void)
 {
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(80)};
-    char ip[16], auth[64], req[256];
+    char ip[16], req[256];
     network_address(ip, sizeof(ip));
     if (!ip[0])
         return false;
@@ -343,9 +343,8 @@ static bool check_http(void)
     const struct timeval timeout = {.tv_sec = 2};
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    authorization(auth, sizeof(auth));
-    snprintf(req, sizeof(req), "GET /state HTTP/1.1\r\nHost: %s\r\nAuthorization: %s\r\n"
-             "X-NeoLab: 1\r\nConnection: close\r\n\r\n", ip, auth);
+    snprintf(req, sizeof(req), "GET /state HTTP/1.1\r\nHost: %s\r\n"
+             "X-NeoLab: 1\r\nConnection: close\r\n\r\n", ip);
     bool ok = false;
     if (!connect(sock, (struct sockaddr *)&addr, sizeof(addr)) &&
         send(sock, req, strlen(req), 0) == strlen(req)) {
@@ -356,6 +355,10 @@ static bool check_http(void)
             if (n <= 0)
                 break;
             at += n;
+            if (network_mode() == NET_HOME && strstr(buf, "\r\n\r\n")) {
+                ok = !strncmp(buf, "HTTP/1.1 401", 12) && strstr(buf, "WWW-Authenticate: Basic");
+                break;
+            }
             if (strstr(buf, "\r\n\r\n{\"site\":")) {
                 ok = !strncmp(buf, "HTTP/1.1 200", 12);
                 break;
@@ -373,7 +376,7 @@ static void console(char *line)
         send_usb(" ");
         send_usb(cfg.password);
     } else if (!strcmp(line, "ADMIN")) {
-        send_usb(network_admin());
+        send_usb(admin_default() ? "default" : "custom");
     } else if (!strcmp(line, "ADDRESS")) {
         char ip[16], result[100];
         network_address(ip, sizeof(ip));

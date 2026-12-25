@@ -239,3 +239,20 @@ After a hardware reset the C6 rejoined without user input. The site, files,
 student settings and existing records matched the pre-upgrade export. The
 unavailable-network trial tested fallback during setup. We did not take the
 home router offline during operation.
+
+## Dashboard password changes
+
+Application SHA-256
+`3d4a03d25d681b21018938c0ff935efc5985d55e4af9795cf61a02f77593cfef`
+kept the previous login on upgrade. The board rejected the factory login,
+a wrong current password, a mismatched confirmation, invalid characters
+and lengths outside 4 to 63. It accepted a temporary 63-character password
+and rejected the previous login. After restoring the original password,
+the temporary login failed. The setup network key stayed the same.
+
+After a reset the C6 rejoined home Wi-Fi and accepted the restored password.
+The files, students and saved records matched the earlier export. USB ADMIN
+reported custom and SETTINGS omitted the password. The offline browser test
+covered the factory warning, mismatched confirmation, setup mode and the
+sign-in link in home mode. We kept the existing site on the board, so the
+factory scenario used simulated dashboard data.

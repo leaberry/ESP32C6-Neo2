@@ -72,7 +72,11 @@ def main():
         if args.action == "access":
             wifi, password = request(port, "ACCESS").split()
             print("Setup network", wifi, "\nSetup password", password, "\nSetup http://192.168.4.1/")
-            print("Home dashboard username admin\nDashboard password", request(port, "ADMIN"))
+            login = request(port, "ADMIN")
+            print("Home dashboard username admin")
+            print("Default password 0000. Change it under Receiver." if login == "default"
+                  else "Use your existing dashboard password." if login == "custom"
+                  else "Dashboard password " + login)
             print("Current network mode and address", request(port, "ADDRESS"))
         elif args.action == "address":
             print(request(port, "ADDRESS"))

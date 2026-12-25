@@ -2,7 +2,7 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
-#include "esp_random.h"
+#include "admin.h"
 #include "nvs.h"
 #include "freertos/queue.h"
 #include <stdatomic.h>
@@ -18,7 +18,7 @@ typedef struct {
     bool setup;
 } operation_t;
 
-static char device[24], admin[21];
+static char device[24];
 static nvs_handle_t storage;
 static QueueHandle_t commands;
 static esp_netif_t *station;
@@ -39,7 +39,6 @@ const char *network_label(void)
     }
 }
 const char *network_hostname(void) { return device; }
-const char *network_admin(void) { return admin; }
 
 void network_address(char *ip, size_t capacity)
 {
@@ -191,7 +190,7 @@ char *network_setup_info(void)
     if (!o)
         return NULL;
     cJSON_AddStringToObject(o, "hostname", device);
-    cJSON_AddStringToObject(o, "admin", admin);
+    cJSON_AddBoolToObject(o, "default_admin", admin_default());
     cJSON_AddBoolToObject(o, "saved", saved);
     cJSON_AddStringToObject(o, "mode", network_label());
     xSemaphoreTake(info_lock, portMAX_DELAY);
@@ -243,18 +242,7 @@ void network_start(const char *name)
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, station_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_LOST_IP, station_event, NULL));
     start_station();
-    size_t n = sizeof(admin);
-    esp_err_t status = nvs_get_str(storage, "admin", admin, &n);
-    if (status == ESP_ERR_NVS_NOT_FOUND) {
-        for (unsigned i = 0; i < sizeof(admin) - 1; i++)
-            admin[i] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[esp_random() % 32];
-        ESP_ERROR_CHECK(nvs_set_str(storage, "admin", admin));
-        ESP_ERROR_CHECK(nvs_commit(storage));
-    } else {
-        ESP_ERROR_CHECK(status);
-        if (n != sizeof(admin))
-            abort();
-    }
+    admin_init();
     if (xTaskCreate(run_network, "network", 6144, NULL, 4, NULL) != pdPASS)
         abort();
 }
