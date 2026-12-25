@@ -196,3 +196,21 @@ requests took 15 to 141 ms. The index avoids deliberate failed opens, but
 most history requests still took around 125 ms. These timings do not
 establish the cause of that delay. No ten-second stall occurred in the
 final run.
+
+## Continuous reception versus scheduled reception
+
+Build `4cd33938d49e412d6fd94bb38f9b8934651e1e3bbf423c98e63991e0edfc8b7a`
+enabled coexistence before Wi-Fi startup and again after radio startup.
+The C6 hosted the same WPA2 access point throughout. The Realtek adapter
+opened a new connection for each request. No NEO sent a packet during
+these trials.
+
+| Receiver mode | Dashboard requests | Incoming HTTP attempts counted | Full response time |
+| --- | --- | --- | --- |
+| 10 ms NEO and 9 ms Wi-Fi windows | 6 of 6 succeeded | 6 | 31–62 ms |
+| Continuous low-priority NEO reception | 0 of 6 succeeded | 0 | Each timed out at 2.5 s |
+| NEO reception paused | 6 of 6 succeeded | 6 | 32–172 ms |
+
+The onboard HTTP check passed in all three modes. These measurements isolate
+the receive policy with the C6 acting as an access point. They do not measure
+Wi-Fi station mode or establish the cause of a separate phone failure.

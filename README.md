@@ -60,6 +60,14 @@ leases and disconnects since boot. Nearby devices can also send scan requests.
 The HTTP check runs on the C6 itself. Only a connection from another device
 confirms over-the-air access.
 
+If one device cannot open the dashboard, compare the output of
+`python -m host.board web --port COM3` before and after one browser attempt.
+Keep other browsers idle during the test. HTTP and HTTPS attempts count
+incoming connection requests, including retries. NeoLab serves HTTP only.
+Opens count established HTTP connections. Pages count requests for the
+dashboard itself. An existing connection can serve several requests.
+The separate check command adds one local open and request.
+
 To isolate a connection problem, wait for any NEO transfers to finish, then
 run `python -m host.board wifi-only --port COM3`. This pauses NEO reception
 for 90 seconds. Try joining from the phone during that window and run the

@@ -272,6 +272,17 @@ receive window. NEO requests continuous listening. Both overrides expire
 after 90 seconds and may interrupt phone access. CHECK reports Wi-Fi totals
 without logging station addresses.
 
+NATIVE runs the receiver continuously at the driver's low priority for
+90 seconds, leaving arbitration to ESP-IDF. The access point stays enabled.
+This diagnostic can make the dashboard unreachable during the trial.
+WIFI overrides it to pause NEO reception.
+
+WEB shows aggregate counters since boot. An lwIP callback counts incoming
+TCP SYNs on ports 80 and 443 addressed to the access point, excluding the
+board's own HTTP check. It does not log addresses or inspect request bodies.
+Opens include connections accepted by the HTTP server, requests count calls
+to its registered handlers, and pages count accepted root requests.
+
 For bench tests, SLOTS followed by two integers temporarily sets the NEO and
 Wi-Fi windows in milliseconds when a client is connected. Both values must
 be 4 to 100. Reboot to restore the defaults. SAMPLE writes a disposable USB

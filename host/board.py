@@ -58,7 +58,7 @@ def main():
     cli = argparse.ArgumentParser()
     cli.add_argument("--port")
     cli.add_argument("action", choices=("access", "status", "pair", "export", "clock", "check",
-                                       "wifi-only", "radio"))
+                                       "wifi-only", "radio", "web", "native"))
     cli.add_argument("--peer", type=Path, default=Path("local/peer.txt"))
     cli.add_argument("--out", type=Path)
     args = cli.parse_args()
@@ -86,6 +86,8 @@ def main():
             print(request(port, "CHECK"))
         elif args.action == "radio":
             print(request(port, "RADIO"))
+        elif args.action in ("web", "native"):
+            print(request(port, args.action.upper()))
         elif args.action == "wifi-only":
             print(request(port, "WIFI"))
         elif args.action == "clock":

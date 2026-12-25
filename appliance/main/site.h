@@ -48,6 +48,7 @@ bool web_active(void);
 bool phone_connected(void);
 void radio_report(char *buf, size_t size);
 void radio_test(bool exclusive);
+void native_test(void);
 void set_slots(unsigned neo, unsigned wifi);
 void usb_poll(void);
 bool save_config(void);

@@ -5,6 +5,8 @@
 #include "esp_timer.h"
 #include "driver/usb_serial_jtag.h"
 #include "lwip/sockets.h"
+#include "lwip/raw.h"
+#include "lwip/tcpip.h"
 #include "mbedtls/base64.h"
 #include <stdio.h>
 #include <string.h>
@@ -18,10 +20,46 @@ static atomic_bool ap_started;
 static atomic_uint last_web;
 static unsigned load_ms;
 static int64_t wifi_until;
+static atomic_uint http_attempts, https_attempts, http_opens, http_requests;
+static bool counter_ready;
 
 static void web_activity(void)
 {
     last_web = xTaskGetTickCount();
+}
+
+// Count only TCP connection attempts to the dashboard address. Never copy
+// the payload or retain client addresses. lwIP continues handling each packet.
+static u8_t count_attempt(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *src)
+{
+    if (!ip4_addr_isany_val(*ip_2_ip4(src)) && !ip_addr_cmp(src, &pcb->local_ip)) {
+        unsigned tcp = (pbuf_get_at(p, 0) & 15) * 4;
+        if (tcp >= 20 && p->tot_len >= tcp + 20 && (pbuf_get_at(p, tcp + 13) & 0x12) == 2) {
+            unsigned port = pbuf_get_at(p, tcp + 2) * 256 + pbuf_get_at(p, tcp + 3);
+            if (port == 80) {
+                http_attempts++;
+                web_activity();
+            } else if (port == 443) {
+                https_attempts++;
+            }
+        }
+    }
+    return 0;
+}
+
+static void start_counter(void *unused)
+{
+    struct raw_pcb *pcb = raw_new_ip_type(IPADDR_TYPE_V4, IP_PROTO_TCP);
+    if (!pcb)
+        return;
+    ip_addr_t local;
+    IP_ADDR4(&local, 192, 168, 4, 1);
+    if (raw_bind(pcb, &local) != ERR_OK) {
+        raw_remove(pcb);
+        return;
+    }
+    raw_recv(pcb, count_attempt, NULL);
+    counter_ready = true;
 }
 
 bool web_active(void)
@@ -32,6 +70,7 @@ bool web_active(void)
 
 static esp_err_t web_open(httpd_handle_t server, int sock)
 {
+    http_opens++;
     web_activity();
     int yes = 1;
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
@@ -110,6 +149,7 @@ static esp_err_t dashboard(httpd_req_t *req)
 
 static esp_err_t web(httpd_req_t *req)
 {
+    http_requests++;
     char host[48];
     if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK ||
         (strcmp(host, "192.168.4.1") && strcmp(host, "192.168.4.1:80")))
@@ -217,6 +257,7 @@ void portal_start(void)
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
     ESP_ERROR_CHECK(esp_wifi_start());
+    tcpip_callback_wait(start_counter, NULL);
     httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
     conf.stack_size = 8192;
     conf.open_fn = web_open;
@@ -288,6 +329,19 @@ static void console(char *line)
             send_usb(s);
             free(s);
         }
+    } else if (!strcmp(line, "WEB")) {
+        char stats[160];
+        site_lock();
+        snprintf(stats, sizeof(stats), "counter %s, HTTP attempts %u, HTTPS attempts %u, "
+                 "opens %u, requests %u, pages %u, browser ms %u",
+                 counter_ready ? "on" : "off", atomic_load(&http_attempts), atomic_load(&https_attempts),
+                 atomic_load(&http_opens), atomic_load(&http_requests), page_views, load_ms);
+        site_unlock();
+        send_usb(stats);
+    } else if (!strcmp(line, "NATIVE")) {
+        wifi_until = 0;
+        native_test();
+        send_usb("Native arbitration for 90 seconds");
     } else if (!strcmp(line, "WIFI")) {
         wifi_until = esp_timer_get_time() + 90000000;
         send_usb("Wi-Fi only for 90 seconds");

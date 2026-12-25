@@ -188,7 +188,8 @@ static link_t * from_peer(const packet_t *p, size_t *body)
 #ifdef NEOLAB_STANDALONE
 // Leave room for Wi-Fi to receive phone requests between NEO exchanges.
 // Once a NEO starts talking, keep listening through its burst of fragments.
-static int64_t listen_until, boost_until, exclusive_until;
+static int64_t listen_until, boost_until, exclusive_until, native_until;
+static bool reset_policy;
 static unsigned neo_ms = 10, wifi_ms = 9;
 
 void set_slots(unsigned neo, unsigned wifi)
@@ -199,8 +200,17 @@ void set_slots(unsigned neo, unsigned wifi)
 
 void radio_test(bool exclusive)
 {
+    native_until = 0;
+    reset_policy = true;
     boost_until = esp_timer_get_time() + 90000000;
     exclusive_until = exclusive ? boost_until : 0;
+}
+
+void native_test(void)
+{
+    native_until = esp_timer_get_time() + 90000000;
+    boost_until = exclusive_until = 0;
+    reset_policy = true;
 }
 
 void radio_report(char *buf, size_t size)
@@ -210,7 +220,8 @@ void radio_report(char *buf, size_t size)
              "sent %u, failed %u, last error %u, priority %u, %s",
              (unsigned)received, (unsigned)dropped, searches, associations, polls, fragments,
              sent, failed, last_error, (unsigned)esp_ieee802154_get_coex_config().txrx,
-             now < exclusive_until ? "continuous" : now < boost_until ? "boost" : "auto");
+             now < native_until ? "native" : now < exclusive_until ? "continuous" :
+             now < boost_until ? "boost" : "auto");
 }
 
 static void share_radio(int64_t now)
@@ -218,10 +229,16 @@ static void share_radio(int64_t now)
     static bool asleep;
     static int64_t next_switch;
     if (busy || result || uxQueueMessagesWaiting(packets)) return;
+    if (reset_policy) {
+        ESP_ERROR_CHECK(esp_ieee802154_sleep());
+        asleep = true;
+        next_switch = 0;
+        reset_policy = false;
+    }
     bool connected = phone_connected();
     bool pause;
     if (wifi_window()) pause = true;
-    else if (now < listen_until || now < exclusive_until) pause = false;
+    else if (now < native_until || now < listen_until || now < exclusive_until) pause = false;
     else if (web_active()) pause = true;
     else if (now < next_switch) return;
     else pause = !asleep;
@@ -231,7 +248,8 @@ static void share_radio(int64_t now)
         next_switch = now + (connected ? wifi_ms : 29) * 1000;
     } else {
         esp_ieee802154_coex_config_t config = esp_ieee802154_get_coex_config();
-        config.txrx = now < boost_until ? IEEE802154_HIGH :
+        config.txrx = now < native_until ? IEEE802154_LOW :
+                      now < boost_until ? IEEE802154_HIGH :
                       connected ? IEEE802154_MIDDLE : IEEE802154_LOW;
         esp_ieee802154_set_coex_config(config);
         ESP_ERROR_CHECK(esp_ieee802154_receive());
@@ -513,6 +531,7 @@ void app_main(void)
     }
 #ifdef NEOLAB_STANDALONE
     site_init();
+    ESP_ERROR_CHECK(esp_coex_wifi_i154_enable());
     portal_start();
 #endif
     ESP_ERROR_CHECK(esp_ieee802154_enable());
