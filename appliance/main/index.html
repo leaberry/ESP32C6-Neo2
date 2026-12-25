@@ -37,6 +37,12 @@ td:before{content:attr(data-label);color:#526b62;font-size:13px}td[data-label=""
 }
 button.danger{background:#fae8e4;color:#922d21}.danger[type=submit]{background:#a63024;color:white}
 .card footer{flex-wrap:wrap}.cell-actions{display:flex;flex-wrap:wrap;gap:6px}
+.subhead{margin:24px 0 10px}.poll{margin-top:30px;padding-top:24px;border-top:1px solid #ccd9d0}
+#questions fieldset{min-width:0;border:1px solid #cbd9d1;border-radius:12px;padding:14px;margin:20px 0}
+#questions legend{padding:0 6px;font-weight:700}#questions .prompt{font-weight:600}
+.option{display:flex;align-items:center;gap:8px;margin:9px 0}.option label{display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;padding:9px 4px}
+.option input[type=radio]{width:18px;height:18px;margin:0;accent-color:#14634e}.option:has(:checked) .answer{border-color:#14634e;background:#eff8ed}
+#questions button{font-size:13px;padding:6px 10px}.option .answer{min-width:0}
 </style></head><body>
 <header><div><div class="brand"><svg width="40" height="33" viewBox="0 0 42 34" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="2" y="2" width="38" height="30" rx="5"/><rect x="8" y="7" width="26" height="8" rx="1"/><path d="M8 21h4m3 0h4m3 0h4m3 0h5M12 26h18"/></svg>NeoLab <small id="site"></small></div>
 <div class="actions"><button class="line" id="refresh">Refresh</button><button class="line" id="export">Export site ↓</button></div></div>
@@ -231,6 +237,92 @@ function updateFirmware(){
 }
 const assignments=['Addition','Subtraction','Multiplication','Division'].flatMap(op=>[op+' · 0–7',op+' · 6–12'])
 const total=r=>r.total||r.flags?.split('_').length||4
+function classroom(){
+ const quizzes=site.practices||[]
+ const available=quizzes.length<8
+ const intro=title('Classroom','Open Accelerated Reader on a NEO and enter the number of a published quiz.',
+   available?button('New reading practice','practice',0,''):tag('8 of 8 quizzes'))
+ const library=grid(quizzes.map(p=>{
+  const n=p.questions.length
+  const file=site.files.find(f=>f.title===p.file)
+  const source=!p.file?'':file?.published?'On the writing shelf · '+esc(p.file):'Shelf file unavailable · '+esc(p.file)
+  return card('<div class="row">'+tag('Quiz '+p.id,'mark')+tag(p.published?'Published':'Draft',p.published?'':'off')+'</div>'+
+   '<div><h2>'+esc(p.title)+'</h2>'+(p.author?'<p>By '+esc(p.author)+'</p>':'')+'</div>'+
+   (source?'<small>'+source+'</small>':'')+
+   '<p>'+n+(n===1?' question':' questions')+' · Pass with '+Math.ceil(n*p.pass/100)+' of '+n+' ('+p.pass+'%)</p>'+
+   '<footer>'+button('Edit practice','practice',p.id)+button('Delete','delete-practice',p.id,'danger')+'</footer>')
+ }))
+ const poll='<div class="row"><div><h2>Responder</h2><p>Start a poll, then open Responder on each NEO.</p></div>'+button('New poll','poll',0)+'</div>'
+ return intro+'<h2 class="subhead">Reading Practice</h2>'+
+  (quizzes.length?library:'<p>Create a quiz for a book or a passage on the writing shelf.</p>')+
+  '<section class="poll">'+poll+
+  '<div class="summary"><span><b>Poll '+site.poll+'</b>'+esc(site.prompt)+'</span>'+
+  [1,2].map(n=>'<span><b>'+site.devices.filter(d=>d.vote===n).length+'</b>voted '+(n===1?'A':'B')+'</span>').join('')+'</div>'+
+  table(['NEO','Current vote','Last request'],site.devices.map(d=>[esc(deviceName(d)),['Waiting','A','B'][d.vote],d.age<0?'No activity':d.age+'s ago']))+'</section>'
+}
+
+function editPractice(id){
+ const list=site.practices||[],p=list.find(q=>q.id===id)
+ const number=id||[1,2,3,4,5,6,7,8].find(n=>!list.some(q=>q.id===n))
+ if(!number)return
+ const files=site.files.map(f=>'<option value="'+esc(f.title)+'" '+(p?.file===f.title?'selected':'')+'>'+esc(f.title)+(f.published?'':' (draft)')+'</option>')
+ if(p?.file&&!site.files.some(f=>f.title===p.file))files.push('<option selected value="'+esc(p.file)+'">'+esc(p.file)+' (missing)</option>')
+ form('practice',number,p?'Edit reading practice':'New reading practice',
+  '<p>Students enter quiz <b>'+number+'</b> in Accelerated Reader. Use straight quotes and printable ASCII.</p>'+
+  field('title','Quiz title',p?.title,'required maxlength="32"')+
+  field('author','Author (optional)',p?.author,'maxlength="24"')+
+  '<label for="source">Reading material</label><select name="file" id="source"><option value="">Book or other text</option>'+files.join('')+'</select>'+
+  '<small>To share a passage, publish it under Files. Students can open it with Cmd+O before the quiz.</small>'+
+  field('pass','Passing score (%)',p?.pass??50,'type="number" min="1" max="100" required')+
+  '<p class="subhead">Enter four choices per question. Select the circle beside the correct answer.</p>'+
+  '<div id="questions"></div><div class="row"><button type="button" class="light" id="addQuestion">Add question</button><small id="needed"></small></div>'+
+  check('Publish on NEOs',p?.published??true),'Save practice',{revision:p?.revision||0})
+ const box=$('questions'),add=$('addQuestion')
+ let serial=0
+ function count(){
+  const n=box.childElementCount
+  Array.from(box.children).forEach((row,i)=>{
+   row.querySelector('legend').textContent='Question '+(i+1)
+   row.querySelector('button').hidden=n===1
+  })
+  add.disabled=n>=5
+  const pct=+$('f-pass').value
+  $('needed').textContent=pct>0&&pct<=100?Math.ceil(n*pct/100)+' of '+n+' to pass':''
+ }
+ function append(q){
+  const index=++serial
+  const row=document.createElement('fieldset')
+  row.innerHTML='<legend></legend><input aria-label="Question" class="prompt" required maxlength="80" placeholder="Ask a question">'+
+   [...'ABCD'].map((letter,i)=>'<div class="option"><label><input type="radio" aria-label="Mark '+letter+' correct" name="key'+index+'" value="'+i+'" required> '+letter+'</label>'+
+    '<input class="answer" maxlength="36" required aria-label="Choice '+letter+'" placeholder="Choice '+letter+'"></div>').join('')+
+   '<button type="button" class="danger">Remove question</button>'
+  row.querySelector('.prompt').value=q?.prompt||''
+  row.querySelectorAll('.answer').forEach((el,i)=>el.value=q?.choices[i]||'')
+  if(q)row.querySelectorAll('[type=radio]')[q.correct].checked=true
+  row.querySelector('button').onclick=()=>{row.remove();count()}
+  box.append(row)
+  count()
+  return row
+ }
+ for(const q of p?.questions||[null])append(q)
+ add.onclick=()=>append().querySelector('.prompt').focus()
+ $('f-pass').oninput=count
+ $('modal').scrollTop=0
+}
+
+function practiceData(data){
+ const questions=Array.from($('questions').children,row=>({
+  prompt:row.querySelector('.prompt').value.trim(),
+  choices:Array.from(row.querySelectorAll('.answer'),el=>el.value.trim()),
+  correct:+row.querySelector(':checked').value
+ }))
+ for(const [i,q] of questions.entries()){
+  if(!q.prompt||q.choices.some(x=>!x))throw Error('Fill in all fields for question '+(i+1)+'.')
+  if(new Set(q.choices.map(x=>x.toLowerCase())).size!==4)throw Error('Question '+(i+1)+' needs four different choices.')
+ }
+ return {title:data.title.trim(),author:data.author.trim(),file:data.file,pass:+data.pass,published:data.enabled,questions}
+}
+
 function render(){
  if(site.boot&&!startTimes.has(site.boot))startTimes.set(site.boot,Math.floor(Date.now()/1000)-site.uptime)
  $('site').textContent=site.site
@@ -251,10 +343,7 @@ function render(){
  html=title('Progress','Completed MathFacts sessions, reading quizzes and typing tests.')+
  '<label for="filter">Student</label><select id="filter"><option value="0">All students</option>'+site.students.map(s=>'<option value="'+s.id+'">'+esc(s.login)+'</option>').join('')+'</select><div id="report"></div>'
  }
- if(tab===4)html=title('Classroom','Start a new poll, then open Responder on each NEO.',button('New poll','poll',0,''))+
- grid([card('<div>'+tag('Poll '+site.poll,'mark')+'</div><h2>'+esc(site.prompt)+'</h2>'+summary([1,2].map(n=>[site.devices.filter(d=>d.vote===n).length,'voted '+(n===1?'A':'B')]))),
- card('<div>'+tag('Reading Practice')+'</div><h2>The Red Door</h2><p>Read Story on the writing shelf. Open Accelerated Reader and enter quiz 1. Two correct answers out of three earn a pass.</p>')])+
- table(['NEO','Current vote','Last request'],site.devices.map(d=>[d.slot,['Waiting','A','B'][d.vote],d.age<0?'No activity':d.age+'s ago']))
+ if(tab===4)html=classroom()
  if(tab===5)html=title('Receiver',site.wifi_mode==='home'?'Connected through your home network. Use USB to change Wi-Fi.':'Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+receiverInfo()+
  grid([card('<h2>'+esc(site.site)+'</h2><p>NEO network · '+esc(site.network)+'<br>Radio channel · 20<br>Paired devices · '+site.devices.length+' / 16</p><footer>'+button('Pair a NEO','pair')+'</footer>'),
  card('<h2>Dashboard login</h2><p>Username · <b>admin</b><br>'+(site.default_admin?'Change the default password to protect your classroom.':'Your dashboard and Wi-Fi passwords are separate.')+'</p><footer>'+button('Change password','admin')+'</footer>'),
@@ -276,7 +365,7 @@ function progress(){
  const m=list('math'),r=list('reading'),t=list('typing')
  $('report').innerHTML=summary([[m.length,m.length===1?'math session':'math sessions'],[m.reduce((a,b)=>a+b.correct,0)+' / '+m.reduce((a,b)=>a+total(b),0),'correct'],[r.length,r.length===1?'reading quiz':'reading quizzes'],[t.length,t.length===1?'typing upload':'typing uploads']])+
  '<h2>MathFacts</h2>'+table(['When','Student','Activity','Level','Score','Time / goal',''],m.map(x=>[when(x),esc(x.login),x.work==='P'?'Practice':'Test',total(x)===4?'Addition '+x.level:assignments[x.level-1],x.correct+'/'+total(x),(x.ms/1000)+'s / '+x.goal+'s'+(x.ms>x.goal*1000?' · Time up':''),button('Details','detail',x.id)]))+
- '<h2 style="margin-top:28px">Reading</h2>'+table(['When','Student','Quiz','Score'],r.map(x=>[when(x),esc(x.login),esc(x.quiz),x.correct+'/3']))+
+ '<h2 style="margin-top:28px">Reading</h2>'+table(['When','Student','Quiz','Score'],r.map(x=>[when(x),esc(x.login),esc(x.quiz),x.correct+'/'+(x.total||3)+' · '+((x.passed??(x.correct>=2))?'Passed':'Try again')]))+
  '<h2 style="margin-top:28px">KeyWords</h2>'+table(['When','Student','Lesson','Words/min','Errors'],t.flatMap(x=>x.lessons.map(l=>[when(x),esc(x.login),l.lesson,l.wpm,l.errors])))
 }
 function field(name,label,value='',attrs=''){
@@ -292,7 +381,7 @@ function form(op,id,h,content,submit='Save',extra={}){
  }
  m.querySelector('form').onsubmit=async e=>{
   e.preventDefault()
-  const data=Object.fromEntries(new FormData(e.target))
+  let data=Object.fromEntries(new FormData(e.target))
   if(op==='admin'&&data.password!==data.confirm){
    $('error').textContent='The new passwords do not match.'
    $('f-confirm').focus()
@@ -302,6 +391,7 @@ function form(op,id,h,content,submit='Save',extra={}){
   if(op==='student'){data.level=+data.level}
   e.submitter.disabled=true
   try{
+   if(op==='practice')data=practiceData(data)
    await api('/change',op==='admin'?{op,current:data.current,password:data.password,confirm:data.confirm}:{op,id,...data,...extra})
    m.close()
    if(op==='admin'){
@@ -316,11 +406,13 @@ function form(op,id,h,content,submit='Save',extra={}){
     return
    }
    if(submit==='Delete'){
-    if(op==='delete-file')site.files=site.files.filter(f=>f.id!==id)
+    if(op==='delete-practice')site.practices=site.practices.filter(p=>p.id!==id)
+    else if(op==='delete-file')site.files=site.files.filter(f=>f.id!==id)
     else {rows=rows.map(r=>r.id===id?{type:'deleted',id}:r);site.removed=++removed}
     render()
    }
-   note(submit==='Delete'?'Deleted from the receiver':op==='pair'?'Pairing is open for 45 seconds':'Saved on the receiver')
+   if(op==='practice')note('Quiz '+id+(data.published?' published on NEOs':' saved as a draft'))
+   else note(submit==='Delete'?'Deleted from the receiver':op==='pair'?'Pairing is open for 45 seconds':'Saved on the receiver')
    await reload()
   }
   catch(err){$('error').textContent=err.message;e.submitter.disabled=false}
@@ -364,6 +456,11 @@ document.addEventListener('click',e=>{
  if(op==='tab'){tab=id;render();reload()}
  if(op==='close')$('modal').close()
  if(op==='wifi')configureWifi()
+ if(op==='practice')editPractice(id)
+ if(op==='delete-practice'){
+  const p=site.practices.find(x=>x.id===id)
+  form(op,id,'Delete quiz '+id+'?','<p>Remove “'+esc(p.title)+'” from Reading Practice? Saved scores and shelf files will stay in place.</p>','Delete',{revision:p.revision})
+ }
  if(op==='zip')save('NeoLab-inbox-'+new Date().toISOString().slice(0,10)+'.zip',inboxZip(byType('inbox')),'application/zip')
  if(op==='empty')emptyInbox()
  if(op==='update')updateFirmware()

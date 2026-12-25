@@ -178,7 +178,7 @@ the board heard the NEO. Polls and fragments indicate further progress.
 | Inbox | Press Cmd+Send in AlphaWord, then refresh. Save one text, its original bytes, or download all visible texts in one ZIP. |
 | Students | Assign addition, subtraction, multiplication or division in either range, 0–7 or 6–12. On the NEO, sign in to MathFacts in a Flash RP, select the current level and choose Practice or Test. |
 | Progress | Filter by student to see MathFacts scores and answer times, reading scores and KeyWords typing reports. Earlier four-card scores keep their original denominator. |
-| Classroom | Start an A/B poll and open Responder on each device. Each device gets one vote. For Accelerated Reader, read Story first, then select Reading Practice quiz 1, The Red Door. This original quiz has three questions and a 50% pass mark. |
+| Classroom | Create reading practices for Accelerated Reader or start an A/B poll for Responder. Each device gets one vote per poll. |
 | Receiver | Name a NEO, inspect storage and radio activity, check firmware, and view Wi-Fi details including the active IP and MAC. Refresh for current signal strength and recent average, low and high readings in dBm. |
 
 Each new MathFacts session has 20 cards and a 90-second scoring limit.
@@ -203,6 +203,29 @@ exports. **Delete all** confirms the number of inbox copies before removing
 them in small batches. New arrivals stay in the inbox. Download any copy
 you want to keep first. There is no undo. If interrupted, refresh to see
 which copies remain.
+
+### Create a reading practice
+
+1. Open **Classroom → New reading practice**. Enter a title and choose a
+   passing score. If the passage is on the writing shelf, select its title
+   under **Reading material**. For a book, keep **Book or other text**.
+2. Write one to five questions. Give each one four different choices and
+   mark the correct answer. Use printable ASCII with straight quotes.
+3. Select **Save practice**. Leave **Publish on NEOs** checked to make the
+   quiz available immediately. Clear it to keep a draft.
+4. Give the student the quiz number shown on the Classroom card. Students
+   read the book or use AlphaWord Cmd+O to open a published passage first.
+   In Accelerated Reader, sign in, choose Reading Practice and enter the
+   quiz number. The dashboard shows the result under **Progress**.
+
+The receiver holds eight practices including drafts. Quiz 1 starts with
+*The Red Door*, based on the file *Story*. Use **Edit practice** to change
+a quiz or unpublish it. Deleting a practice frees its number. The shelf
+file and earlier scores stay intact. A student who already received the
+questions finishes with the original answer key. Site exports include
+the questions and answers, so keep them private.
+
+### Other applets
 
 In KeyWords Wireless choose **Add a student** and enter a local alias and
 PIN. Use a test student for the pre-test. The teacher upload sends every

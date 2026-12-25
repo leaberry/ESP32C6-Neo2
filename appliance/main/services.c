@@ -1,4 +1,5 @@
 #include "site.h"
+#include "reading.h"
 #include "esp_timer.h"
 #include "esp_random.h"
 #include "esp_crc.h"
@@ -17,7 +18,9 @@ typedef struct {
     int64_t updated;
     uint8_t transfer, service;
     int student, level, quiz, mode, activity;
-    char token[17], answers[4], work;
+    char token[17], work;
+    int number, revision, questions, pass;
+    char title[33], answers[QUESTIONS + 1], keys[QUESTIONS];
     bool started, offered, submitted;
     uint32_t last_file;
     int file_ri;
@@ -78,7 +81,7 @@ static int login(client_t *c, const char *xml, bool kw)
     c->student = 0;
     c->mode = 0;
     c->started = false;
-    c->quiz = 0;
+    c->quiz = c->number = c->revision = 0;
     c->token[0] = 0;
     if (attr(xml, "u", user, sizeof(user)) && attr(xml, "p1", pin, sizeof(pin))) {
         int id = find_login(user);
@@ -291,9 +294,6 @@ static int math_request(int slot, client_t *c, const char *xml, const char *op)
     return 200;
 }
 
-#define TITLE                                                                                           \
-    "qn=\"1\" ln=\"1\" ti=\"The Red Door\" au=\"NeoLab\" qt=\"RP\" il=\"LG\" bl=\"1\" abl=\"1\" "       \
-    "abll=\"1\" pp=\"1\""
 static int reader(int slot, client_t *c, const char *xml, const char *op)
 {
     int id = c->student;
@@ -311,60 +311,69 @@ static int reader(int slot, client_t *c, const char *xml, const char *op)
         snprintf(body, sizeof(body), XML("c=\"1\" qt=\"RP\" sid=\"%d\" twi=\"I\""), id);
     else if (EQ(op, "iq")) {
         c->quiz = 0;
-        if (value(xml, "qn") != 1)
+        c->number = value(xml, "qn");
+        const practice_t *p = reading_lookup(c->number);
+        c->revision = p ? p->revision : 0;
+        if (!p)
             strcpy(body, "<SRP><ART><RES a=\"qnf\"/></ART></SRP>");
-        else if (!strstr(xml, " ln=\"") || strstr(xml, " ln=\"\""))
-            strcpy(body, "<SRP><ART><RES a=\"alw\" c=\"1\"><Q " TITLE "/></RES></ART></SRP>");
         else
-            strcpy(body, "<SRP><ART><RES a=\"cfm\" " TITLE
-                         " twi=\"I\" bv=\"1\" ssi=\"1\" mq=\"N\" ma=\"N\" vrp=\"N\" st=\"N\" mp=\"50\" "
-                         "al=\"N\"/></ART></SRP>");
+            reading_title(body, sizeof(body), p, c->number,
+                          strstr(xml, " ln=\"") && !strstr(xml, " ln=\"\""));
     } else if (EQ(op, "fq") && value(xml, "ssi") == 1) {
+        const practice_t *p = reading_lookup(c->number);
+        if (!p || p->revision != c->revision) {
+            strcpy(body, "<SRP><ART><RES a=\"qnf\"/></ART></SRP>");
+            return 200;
+        }
         if (!c->quiz) {
             c->quiz = 10000000 + esp_random() % 90000000;
             memset(c->answers, 0, sizeof(c->answers));
             c->submitted = false;
+            // Freeze the answer key before transmitting. A teacher may edit
+            // or delete the practice while a student is still answering.
+            c->questions = p->count;
+            c->pass = p->pass;
+            strcpy(c->title, p->title);
+            for (int i = 0; i < p->count; ++i)
+                c->keys[i] = p->questions[i].key;
         }
-        snprintf(body, sizeof(body),
-                 "<SRP><ART><RES a=\"alw\" spid=\"%d\" qt=\"RP\" sro=\"N\" mp=\"50\" bv=\"1\" "
-                 "ssi=\"1\"><Q nq=\"3\" fq=\"1\">"
-                 "<QA n=\"1\"><q>What color was the door?</q><a l=\"A\">Red</a><a l=\"B\">Blue</a><a "
-                 "l=\"C\">Green</a><a l=\"D\">White</a></QA>"
-                 "<QA n=\"2\"><q>Where was the door?</q><a l=\"A\">In a shop</a><a l=\"B\">In a "
-                 "garden</a><a l=\"C\">In a school</a><a l=\"D\">In a cave</a></QA>"
-                 "<QA n=\"3\"><q>When did it appear?</q><a l=\"A\">At noon</a><a l=\"B\">After "
-                 "lunch</a><a l=\"C\">Overnight</a><a l=\"D\">At sunrise</a></QA>"
-                 "</Q></RES></ART></SRP>",
-                 c->quiz);
+        if (!reading_questions(body, p, c->quiz))
+            return 503;
     } else if (!c->quiz || value(xml, "spid") != c->quiz)
         return 401;
     else if (EQ(op, "sr")) {
-        char a[4];
+        char a[QUESTIONS + 1];
         int i = value(xml, "fq");
-        if (i < 1 || i > 3 || !attr(xml, "ans", a, sizeof(a)) || !*a || strlen(a) + i > 4 ||
-            strspn(a, "ABCD") != strlen(a) || c->submitted)
+        if (i < 1 || i > c->questions || !attr(xml, "ans", a, sizeof(a)) || !*a ||
+            strlen(a) + i > c->questions + 1 || strspn(a, "ABCD") != strlen(a) || c->submitted)
             return 400;
         memcpy(c->answers + i - 1, a, strlen(a));
         snprintf(body, sizeof(body), XML("fq=\"%d\""), (int)strlen(c->answers) + 1);
     } else if (EQ(op, "sq")) {
-        if (strlen(c->answers) != 3)
+        if (strlen(c->answers) != c->questions)
             return 400;
         int right = 0;
-        for (int i = 0; i < 3; i++)
-            right += c->answers[i] == 'A' + i;
+        for (int i = 0; i < c->questions; i++)
+            right += c->answers[i] == c->keys[i];
+        int percent = (right * 100 + c->questions / 2) / c->questions;
+        bool passed = right * 100 >= c->questions * c->pass;
         if (!c->submitted) {
             cJSON *r = cJSON_CreateObject();
             cJSON_AddNumberToObject(r, "correct", right);
-            cJSON_AddNumberToObject(r, "total", 3);
+            cJSON_AddNumberToObject(r, "total", c->questions);
+            cJSON_AddNumberToObject(r, "pass", c->pass);
+            cJSON_AddBoolToObject(r, "passed", passed);
+            cJSON_AddNumberToObject(r, "quiz_number", c->number);
+            cJSON_AddNumberToObject(r, "revision", c->revision);
             cJSON_AddStringToObject(r, "answers", c->answers);
-            cJSON_AddStringToObject(r, "quiz", "The Red Door");
+            cJSON_AddStringToObject(r, "quiz", c->title);
             if (!record(r, slot, "reading", id))
                 return 503;
             c->submitted = true;
         }
         snprintf(body, sizeof(body),
-                 XML("nc=\"%d\" pc=\"%d\" pcp=\"50\" p=\"%c\" pe=\"%d\" tps=\"1\" tpe=\"%d\""), right,
-                 (right * 100 + 1) / 3, right >= 2 ? 't' : 'f', right >= 2, right >= 2);
+                 XML("nc=\"%d\" pc=\"%d\" pcp=\"%d\" p=\"%c\" pe=\"%d\" tps=\"1\" tpe=\"%d\""), right,
+                 percent, c->pass, passed ? 't' : 'f', passed, passed);
     } else if (EQ(op, "dq")) {
         c->quiz = 0;
         strcpy(body, XML(""));

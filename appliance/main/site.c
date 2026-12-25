@@ -1,4 +1,5 @@
 #include "site.h"
+#include "reading.h"
 #include "esp_timer.h"
 #include "esp_spiffs.h"
 #include "esp_partition.h"
@@ -229,6 +230,7 @@ void site_init(void)
             abort();
     }
     read_edits();
+    reading_init();
     boot_id = esp_random();
     esp_vfs_spiffs_conf_t fs = {.base_path = "/data", .partition_label = "records", .max_files = 5};
     if (esp_vfs_spiffs_register(&fs) != ESP_OK) {
@@ -386,6 +388,7 @@ cJSON *state(void)
         cJSON_AddBoolToObject(p, "published", f->published);
         cJSON_AddItemToArray(files, p);
     }
+    reading_state(out);
     return out;
 }
 
@@ -530,6 +533,8 @@ const char *change(cJSON *cmd)
     if (!cJSON_IsObject(cmd))
         return "Expected JSON";
     const char *op = str(cmd, "op");
+    if (!strcmp(op, "practice") || !strcmp(op, "delete-practice"))
+        return reading_change(cmd);
     if (!strcmp(op, "device")) {
         int id = number(cmd, "id");
         if (id < 1 || id > cfg.count)

@@ -17,7 +17,8 @@ def unpack(source: Path, dest: Path):
     for i, file in enumerate(site["files"], 1):
         (dest / f"shelf-{i}.txt").write_text(file["text"].replace("\r", "\n"), encoding="utf-8")
     fields = ["id", "time", "slot", "student", "login", "type", "level", "work", "correct",
-              "total", "ms", "goal", "lesson", "wpm", "errors", "target", "limit", "poll", "answer"]
+              "total", "ms", "goal", "lesson", "wpm", "errors", "target", "limit", "poll", "answer",
+              "quiz_number", "quiz", "pass", "passed", "answers", "revision"]
     with (dest / "results.csv").open("x", newline="", encoding="utf-8-sig") as out:
         writer = csv.DictWriter(out, fieldnames=fields)
         writer.writeheader()

@@ -11,6 +11,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = dict(site="Class", network="NeoLab", prompt="A Blue, B Green", poll=42,
+            practices=[{"id": 1, "revision": 1, "title": "The Red Door", "author": "NeoLab",
+                        "published": True, "file": "Story", "pass": 50, "questions": [
+                            dict(prompt="What color?", choices=["Red", "Blue", "Green", "White"], correct=0)]}],
             devices=[dict(slot=1, age=10, vote=0, name="Blue NEO")], used=100, capacity=1000,
             build="nl1-abcdef", build_id="abcd1234", flash_mb=4, ota_size=0,
             wifi_mode="home", wifi=dict(ssid="<network>", ip="192.0.2.1", mac="test", rssi=-53,
@@ -34,6 +37,11 @@ window.fetch=async(url,opts)=>{
   changes.push(change)
   if(change.op==='clock')return new Promise(()=>{})
   if(change.op==='admin')initial.default_admin=false
+  if(change.op==='practice'){
+   initial.practices=initial.practices.filter(q=>q.id!==change.id)
+   initial.practices.push({...change,revision:change.revision+1})
+  }
+  if(change.op==='delete-practice')initial.practices=initial.practices.filter(q=>q.id!==change.id)
   if(change.op==='delete-batch'){
    for(const id of change.ids){
     if(results[id-1].type!=='inbox')throw Error('Non-inbox delete')
@@ -129,6 +137,54 @@ async function exercise(){
  equal(results.filter(r=>r.type==='inbox').map(r=>r.id),[13])
  equal(results[1].type,'math')
  equal(changes.filter(c=>c.op==='delete-batch').length,2)
+ choose('tab',4)
+ await tick()
+ choose('practice',0)
+ $('f-title').value='Night & Day'
+ $('f-author').value='Test'
+ $('source').value='Journal'
+ $('f-pass').value='75'
+ const fill=(i,key)=>{
+  const row=$('questions').children[i]
+  row.querySelector('.prompt').value='Question '+(i+1)+'?'
+  row.querySelectorAll('.answer').forEach((el,j)=>el.value='Choice '+j)
+  row.querySelectorAll('[type=radio]')[key].click()
+ }
+ fill(0,3)
+ $('addQuestion').click()
+ fill(1,2)
+ $('addQuestion').click()
+ $('questions').lastChild.querySelector('button').click()
+ equal($('needed').textContent,'2 of 2 to pass')
+ const first=$('questions').querySelector('.answer')
+ first.value='Choice 1'
+ document.querySelector('button[type="submit"]').click()
+ equal($('error').textContent.includes('different choices'),true)
+ first.value='Choice 0'
+ document.querySelector('button[type="submit"]').click()
+ await tick()
+ const quiz=changes.at(-1)
+ equal([quiz.op,quiz.id,quiz.revision,quiz.published,quiz.title,quiz.file,quiz.pass],
+       ['practice',2,0,true,'Night & Day','Journal',75])
+ equal(quiz.questions.map(q=>q.correct),[3,2])
+ equal($('main').innerText.includes('Night & Day'),true)
+ choose('practice',2)
+ equal($('f-author').value,'Test')
+ equal($('questions').children.length,2)
+ equal($('questions').firstChild.querySelector(':checked').value,'3')
+ $('modal').querySelector('[name=enabled]').click()
+ document.querySelector('button[type="submit"]').click()
+ await tick()
+ equal(changes.at(-1).revision,1)
+ equal(changes.at(-1).published,false)
+ choose('delete-practice',2)
+ choose('close')
+ equal(initial.practices.length,2)
+ choose('delete-practice',2)
+ document.querySelector('button[type="submit"]').click()
+ await tick()
+ equal(initial.practices.map(q=>q.id),[1])
+ equal(results[1].type,'math')
  initial.files.push({id:2,title:'Keep',text:'Second',published:true})
  choose('tab',0)
  await tick()
@@ -218,7 +274,7 @@ def run(browser):
             assert len(archive.namelist()) == 10 and archive.testzip() is None
             for i in range(3, 13):
                 assert archive.read(f"Blue-NEO_2025-01-01T00-00-00Z_{i}.txt") == f"Line\n{i}".encode()
-    print("Dashboard forms, password changes, Wi-Fi setup, tabs, downloads and site export passed")
+    print("Reading practices, dashboard forms, password changes, Wi-Fi setup, downloads and site export passed")
 
 
 if __name__ == "__main__":

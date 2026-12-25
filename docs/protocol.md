@@ -211,6 +211,21 @@ with a bus error in multi5. Keep the regression test for each acknowledgment.
 The final sq request receives nc, pc, pcp and p. The comparison at 0x792e
 uses lower-case t for a pass. The host records a single score per session.
 
+The standalone firmware selects a published practice by qn during iq and
+keeps the selection per device. The ssi value stays at 1. On fq the
+receiver snapshots the question count, title, answer key, revision and
+passing threshold for that session. Editing a practice cannot change the
+score for a deck already delivered. Passing requires the exact fraction
+correct to meet the configured percentage. The displayed percentage is
+rounded to the nearest integer.
+
+The dashboard sends practice and delete-practice through /change. New
+practices use revision 0. Updates must match the saved revision. The
+reading namespace holds one NVS entry per quiz number. The receiver
+checks the escaped XML size before saving a practice. Drafts and missing
+numbers return qnf. The shelf title is a reference for the teacher.
+Students open the text separately in AlphaWord.
+
 KeyWords uses service 67. The applet's table at 0x1d598 includes /auth and
 /sendfile. The login body contains SRQ/KWH with op lg. The transfer routine at
 0xd8ee sets the record length to 0x33a. The Manager archive's KWGateway
