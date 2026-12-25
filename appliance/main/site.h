@@ -60,6 +60,7 @@ void site_unlock(void);
 cJSON *state(void);
 const char *change(cJSON *cmd);
 void reset_client(int slot);
+const char *preview_lesson(int level);
 void receive_data(int slot, const uint8_t *data, size_t n);
 void reply_data(int slot, uint8_t service, uint8_t transfer, const char *response, size_t length);
 void diagnostics(int slot, const char *route, int status);

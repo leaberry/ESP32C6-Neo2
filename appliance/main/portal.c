@@ -1,6 +1,7 @@
 #include "site.h"
 #include "network.h"
 #include "admin.h"
+#include "update.h"
 #include "esp_http_server.h"
 #include "esp_wifi.h"
 #include "esp_mac.h"
@@ -122,6 +123,8 @@ static char *snapshot(uint32_t *last)
     cJSON_AddStringToObject(s, "wifi_mode", network_label());
     cJSON_AddBoolToObject(s, "default_admin", admin_default());
     site_unlock();
+    firmware_info(s);
+    network_info(s);
     char *json = cJSON_PrintUnformatted(s);
     cJSON_Delete(s);
     return json;
@@ -191,6 +194,10 @@ static esp_err_t web(httpd_req_t *req)
     if (httpd_req_get_hdr_value_str(req, "X-NeoLab", header, sizeof(header)) || strcmp(header, "1"))
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Use the dashboard");
     httpd_resp_set_type(req, "application/json");
+#ifdef CONFIG_ESPTOOLPY_FLASHSIZE_8MB
+    if (!strcmp(req->uri, "/update"))
+        return firmware_upload(req);
+#endif
     bool setup = !strcmp(req->uri, "/wifi");
     if (setup && mode != NET_SETUP)
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Use setup Wi-Fi or USB");
@@ -305,7 +312,7 @@ void portal_start(void)
     httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
     conf.stack_size = 8192;
     conf.open_fn = web_open;
-    conf.recv_wait_timeout = 2;
+    conf.recv_wait_timeout = 6;
     conf.send_wait_timeout = 2;
     conf.lru_purge_enable = true;
     httpd_handle_t server = NULL;
@@ -315,6 +322,10 @@ void portal_start(void)
         httpd_uri_t u = {.uri = routes[i], .method = i == 3 || i == 5 ? HTTP_POST : HTTP_GET, .handler = web};
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &u));
     }
+#ifdef CONFIG_ESPTOOLPY_FLASHSIZE_8MB
+    httpd_uri_t upload = {.uri = "/update", .method = HTTP_POST, .handler = web};
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &upload));
+#endif
 }
 
 static void send_usb(const char *s)
@@ -426,6 +437,8 @@ static void console(char *line)
         if (valid)
             set_slots(neo, wifi);
         send_usb(valid ? "OK" : "ERROR");
+    } else if (!strncmp(line, "DECK ", 5) && strlen(line) == 6) {
+        send_usb(preview_lesson(line[5] - '0'));
     } else if (!strcmp(line, "SAMPLE")) {
         site_lock();
         cJSON *sample = cJSON_CreateObject();

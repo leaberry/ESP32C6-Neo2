@@ -241,8 +241,13 @@ navigation until the first render call finishes. It excludes the later
 history request. Inbox, Students and Progress fetch history when the count
 changes or a tab first needs the data.
 
-The settings partition at 0x210000 holds a versioned NVS blob and the
-current votes. The records partition at 0x230000 stores numbered JSON files.
+The settings partition at 0x210000 holds the original versioned NVS blob
+and the current votes. Boot loads that baseline and applies smaller NVS
+entries for students, shelf files, device names, pairing, names and polls.
+Edits update just the affected entry. Unchanged edits, Wi-Fi samples,
+clock sync and lesson previews require no settings writes. Earlier firmware
+that only reads the baseline cannot see newer edits.
+The records partition at 0x230000 stores numbered JSON files.
 The receiver writes each new entry to a temporary file and renames it before
 acknowledging success. An unreadable nonblank partition stops startup.
 
@@ -252,8 +257,30 @@ slot. Delete-inbox accepts only inbox records. It writes a small dN marker
 before removing rN. The original takes precedence until removal succeeds.
 The last field stays monotonic. The removed field tells clients to refresh
 their cached history even if the last record number stayed the same.
+The browser sends delete-batch with up to eight specific IDs per request.
+The receiver checks each record type and stops on the first error. A batch
+can partially complete. The browser creates the inbox ZIP in memory.
 
-The standalone USB console accepts one ASCII command per line. STATE and
+## Firmware layout
+
+The 8 MB layout divides the former 2 MiB application into two 1 MiB
+slots at 0x10000 and 0x110000. IDF's OTA selection pages at 0xd000 and
+0xe000 use the last 8 KiB of the old default NVS partition. Check these
+pages before migrating a board with other NVS data. The separate site
+and history volumes keep their original sizes and offsets. The 4 MB
+layout has a factory application, no OTA selection pages, and a shorter
+record partition ending at 0x400000.
+
+Only the 8 MB build registers POST /update. It requires X-NeoLab and an
+explicit X-NeoLab-Admin Basic credential on both networks. The default
+login cannot authorize it. Upload a raw 8 MB profile application with
+a known length. The receiver verifies it before selecting the next slot.
+Startup confirms the pending build once the site, HTTP service and radio
+have started, Wi-Fi has settled into setup or home mode, and five seconds
+of uptime have elapsed. Image integrity checks do not authenticate a publisher.
+
+The standalone USB console accepts one ASCII command per line. DECK n
+generates a preview XML response for level 1 through 8. STATE and
 ROW n return JSON. CHECK requests /state on the C6 itself. PAGE returns
 the HTML template without site data. POST followed by a JSON object uses the same settings
 handler as the dashboard. PAIR followed by a 16-digit hexadecimal address

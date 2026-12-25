@@ -8,6 +8,7 @@ void network_start(const char *name);
 net_mode_t network_mode(void);
 const char *network_label(void);
 void network_address(char *ip, size_t capacity);
+void network_info(cJSON *out);
 const char *network_hostname(void);
 char *network_setup_info(void);
 const char *network_configure(const cJSON *cmd);

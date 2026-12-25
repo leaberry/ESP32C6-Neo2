@@ -13,6 +13,7 @@
 #ifdef NEOLAB_STANDALONE
 #include "site.h"
 #include "network.h"
+#include "update.h"
 #include "esp_coexist.h"
 #include <stdio.h>
 static unsigned searches, associations, polls, fragments, sent, failed, last_error;
@@ -555,6 +556,7 @@ void app_main(void)
     sync_site();
     tune(20);
     radio_mode(true);
+    bool confirmed = false;
 #else
     tune(15);
     int64_t next_status = 0;
@@ -562,6 +564,10 @@ void app_main(void)
     for (;;) {
 #ifdef NEOLAB_STANDALONE
         usb_poll();
+        if (!confirmed && network_mode() != NET_JOINING && esp_timer_get_time() > 5000000) {
+            confirm_update();
+            confirmed = true;
+        }
         site_lock();
         sync_site();
 #else

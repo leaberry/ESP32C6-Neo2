@@ -25,8 +25,8 @@ def main():
     report.add_argument("--format", choices=("json", "csv"), default="json")
     report.add_argument("--details", action="store_true", help="Include individual answers in JSON")
     assign = math.add_parser("assign", parents=[student])
-    assign.add_argument("--level", type=int, choices=(1, 2), required=True)
-    assign.add_argument("--goal", type=int, help="Target time in seconds (5 to 300)")
+    assign.add_argument("--level", type=int, choices=range(1, 9), required=True)
+    assign.add_argument("--goal", type=int, choices=[90], default=90)
     inbox = commands.add_parser("inbox").add_subparsers(dest="op", required=True)
     inbox.add_parser("list").add_argument("--peer", type=Path, default=Path("local/peer.txt"))
     inbox.add_parser("export").add_argument("id", type=int)
@@ -65,8 +65,6 @@ def main():
         sid = args.student[-1]
         folder = Path("local")
         if args.op == "assign":
-            if args.goal is not None and not 5 <= args.goal <= 300:
-                cli.error("Use 5 to 300 seconds for the time goal")
             with results.connect(folder) as db:
                 db.execute("UPDATE students SET level=?, goal=coalesce(?,goal) WHERE id=?",
                            (args.level, args.goal, sid))

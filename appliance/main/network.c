@@ -1,6 +1,7 @@
 #include "network.h"
 #include "esp_event.h"
 #include "esp_netif.h"
+#include "esp_mac.h"
 #include "esp_wifi.h"
 #include "admin.h"
 #include "nvs.h"
@@ -24,6 +25,7 @@ static QueueHandle_t commands;
 static esp_netif_t *station;
 static atomic_int mode = NET_JOINING;
 static atomic_bool associated, has_address, saved, pending;
+static atomic_uint drops;
 static const char *failure = "";
 static char nearby[20][33];
 static unsigned count;
@@ -55,6 +57,8 @@ static void station_event(void *arg, esp_event_base_t base, int32_t event, void 
     if (base == WIFI_EVENT && event == WIFI_EVENT_STA_CONNECTED)
         associated = true;
     if (base == WIFI_EVENT && event == WIFI_EVENT_STA_DISCONNECTED) {
+        if (has_address && mode == NET_HOME)
+            ++drops;
         associated = false;
         has_address = false;
     }
@@ -72,6 +76,73 @@ static bool load_profile(profile_t *p)
     size_t n = sizeof(*p);
     return nvs_get_blob(storage, "home", p, &n) == ESP_OK && n == sizeof(*p) &&
            p->name[0] && !p->name[32] && !p->key[63] && strlen(p->key) >= 8;
+}
+
+static int8_t samples[12];
+static unsigned sample_at, sample_count;
+
+static void sample_signal(void)
+{
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK)
+        return;
+    xSemaphoreTake(info_lock, portMAX_DELAY);
+    samples[sample_at++ % sizeof(samples)] = ap.rssi;
+    if (sample_count < sizeof(samples))
+        ++sample_count;
+    xSemaphoreGive(info_lock);
+}
+
+void network_info(cJSON *out)
+{
+    cJSON *wifi = cJSON_AddObjectToObject(out, "wifi");
+    char ip[16], mac[18];
+    uint8_t addr[6];
+    bool home = network_mode() == NET_HOME;
+    network_address(ip, sizeof(ip));
+    cJSON_AddStringToObject(wifi, "ip", ip);
+    cJSON_AddStringToObject(wifi, "hostname", device);
+    if (esp_wifi_get_mac(home ? WIFI_IF_STA : WIFI_IF_AP, addr) == ESP_OK) {
+        snprintf(mac, sizeof(mac), MACSTR, MAC2STR(addr));
+        cJSON_AddStringToObject(wifi, "mac", mac);
+    }
+    if (!home) {
+        wifi_sta_list_t stations;
+        cJSON_AddStringToObject(wifi, "ssid", device);
+        cJSON_AddNumberToObject(wifi, "channel", 1);
+        if (esp_wifi_ap_get_sta_list(&stations) == ESP_OK)
+            cJSON_AddNumberToObject(wifi, "clients", stations.num);
+        return;
+    }
+    wifi_ap_record_t ap;
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK)
+        return;
+    cJSON_AddStringToObject(wifi, "ssid", (const char *)ap.ssid);
+    cJSON_AddNumberToObject(wifi, "channel", ap.primary);
+    cJSON_AddNumberToObject(wifi, "rssi", ap.rssi);
+    cJSON_AddNumberToObject(wifi, "drops", drops);
+    xSemaphoreTake(info_lock, portMAX_DELAY);
+    int low = 0, high = -128, sum = 0;
+    for (unsigned i = 0; i < sample_count; ++i) {
+        if (samples[i] < low) low = samples[i];
+        if (samples[i] > high) high = samples[i];
+        sum += samples[i];
+    }
+    if (sample_count) {
+        cJSON_AddNumberToObject(wifi, "low", low);
+        cJSON_AddNumberToObject(wifi, "high", high);
+        cJSON_AddNumberToObject(wifi, "average", sum / (int)sample_count);
+    }
+    xSemaphoreGive(info_lock);
+}
+
+static bool save_profile(const profile_t *profile)
+{
+    profile_t old;
+    if (load_profile(&old) && !memcmp(profile, &old, sizeof(old)))
+        return true;
+    return nvs_set_blob(storage, "home", profile, sizeof(*profile)) == ESP_OK &&
+           nvs_commit(storage) == ESP_OK;
 }
 
 static void scan(void)
@@ -158,15 +229,19 @@ static void run_network(void *unused)
             setup_ap("");
         } else if (!connect_home(&cmd.profile)) {
             setup_ap("Could not join Wi-Fi. Check the network, password and router.");
-        } else if (candidate && (nvs_set_blob(storage, "home", &cmd.profile, sizeof(cmd.profile)) != ESP_OK ||
-                                 nvs_commit(storage) != ESP_OK)) {
+        } else if (candidate && !save_profile(&cmd.profile)) {
             setup_ap("Could not save Wi-Fi settings.");
         } else {
             saved = true;
+            xSemaphoreTake(info_lock, portMAX_DELAY);
+            sample_at = sample_count = 0;
+            xSemaphoreGive(info_lock);
+            sample_signal();
             mode = NET_HOME;
         }
         memset(&cmd, 0, sizeof(cmd));
         pending = false;
+        unsigned ticks = 0;
         for (;;) {
             if (xQueueReceive(commands, &cmd, pdMS_TO_TICKS(300))) {
                 // Give the browser time to receive the response before switching interfaces.
@@ -177,6 +252,8 @@ static void run_network(void *unused)
                 cmd.setup = !load_profile(&cmd.profile);
                 break;
             }
+            if (network_mode() == NET_HOME && ++ticks % 17 == 0)
+                sample_signal();
         }
         mode = NET_JOINING;
         ESP_ERROR_CHECK(esp_wifi_stop());

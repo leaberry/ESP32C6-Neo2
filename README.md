@@ -1,15 +1,17 @@
 # NeoLab
 
-Run a small classroom on an 8 MB ESP32-C6. A stock AlphaSmart NEO 2 joins
+Run a small classroom on an ESP32-C6 with at least 4 MB of flash. A stock AlphaSmart NEO 2 joins
 the receiver over its built-in radio. A parent or teacher opens the dashboard
 on the home network or on the C6's private access point. Once configured, the
 board needs only USB power. The page uses no internet services.
 
 ## Start a site
 
-1. Use an ESP32-C6 with 8 MB of flash, native USB Serial/JTAG and ESP-IDF
+1. Use an ESP32-C6 with native USB Serial/JTAG and ESP-IDF
    5.5.5. Flashing replaces the program and partition layout. Check the board
    and port and back up anything you need first. Begin with a blank board.
+   The standard commands below are for 8 MB and larger boards. For 4 MB
+   use the [USB-only build](#firmware-updates) in step 2.
 2. In an activated ESP-IDF terminal, run the commands below from the project
    root. Substitute the board's serial port. The project uses components
    included with ESP-IDF. The USB setup tool needs Python 3.11 with pyserial.
@@ -27,7 +29,7 @@ board needs only USB power. The page uses no internet services.
    the dashboard to check the device number. Repeat for each NEO. Pair one
    at a time and keep other NEOs idle.
 5. Open **Students**. Give each student a short alias, a disposable PIN,
-   an addition level and a time goal. The initial accounts are `test1`,
+   and a MathFacts assignment. The initial accounts are `test1`,
    `test2` and `test3`, all with PIN `1234`. Change or pause them when
    finished testing.
 
@@ -45,6 +47,46 @@ same build and setup. To change installations, set `IDF_PATH`,
 .\tools\idf.ps1 appliance -p COM3 build flash
 .\tools\neo.ps1 board access --port COM3
 ```
+
+## Firmware updates
+
+| Physical flash | USB installation | Later updates |
+| --- | --- | --- |
+| 4 MB | Use the 4 MB package or build with `NEOLAB_USB_ONLY=ON` | USB only |
+| 8 MB or larger | Use the 8 MB package, which uses the first 8 MB | Receiver → Update firmware, or USB |
+
+For a 4 MB board, use this command from the repository root in an ESP-IDF
+terminal. Keep its build directory separate from the 8 MB build.
+
+```sh
+idf.py -C appliance -B build-usb -DNEOLAB_USB_ONLY=ON -p COM3 build flash
+python -m host.board access --port COM3
+```
+
+On Windows, the equivalent build and flash command is
+`.\tools\idf.ps1 appliance -B build-usb -DNEOLAB_USB_ONLY=ON -p COM3 build flash`.
+To build without flashing, omit `-p COM3` and `flash`.
+
+**Upgrading an earlier 8 MB site** takes one full USB flash to install the
+new bootloader, partition table, OTA selection data and application. Export
+the site first and save its passwords. Use the matching package and
+`@flash_args` as described in FLASH.txt. The original NeoLab settings and
+record partitions stay in place. Never erase the chip during an upgrade.
+If building from a checkout with an old `appliance/sdkconfig`, save it
+outside the project and regenerate it from the new defaults.
+
+For a wireless update, finish active sessions and export the site. Open
+**Receiver**, change the default password if needed and choose **Update
+firmware**. Select the 8 MB **neolab.bin** application from a trusted build.
+Enter the dashboard password and keep power connected through the restart.
+Check the build ID and active slot under **Receiver** when the page returns.
+If the address changed, check it with the USB `address` command below.
+
+The receiver checks the chip, flash profile, project, image format and
+integrity. It writes to the inactive slot and keeps the previous one for
+rollback if the board restarts before confirming startup. Images are
+unsigned. Use a trusted local network and firmware you built or verified.
+The dashboard uses HTTP. Keep it off the public internet.
 
 ## Change the dashboard password
 
@@ -133,16 +175,34 @@ the board heard the NEO. Polls and fragments indicate further progress.
 | Dashboard | What to do |
 | --- | --- |
 | Files | Write or edit up to eight short texts. Publish the ones students can open. Each title allows 16 printable ASCII characters and each text allows 1,200. Use an empty AlphaWord slot and press Cmd+O. A single published text opens immediately. |
-| Inbox | Press Cmd+Send in AlphaWord. Wait for completion, then refresh the page to read the copy or save it as text or original bytes. |
-| Students | Set MathFacts in a Flash RP to addition level 1 (sums up to 8) or 2 (up to 16) and 5 to 300 seconds. Assignments apply to the next session. Sign in and choose the current level, then Practice or Test. |
-| Progress | Filter by student to see completed four-question MathFacts sessions, individual answer times, reading scores and KeyWords typing reports. |
+| Inbox | Press Cmd+Send in AlphaWord, then refresh. Save one text, its original bytes, or download all visible texts in one ZIP. |
+| Students | Assign addition, subtraction, multiplication or division in either range, 0–7 or 6–12. On the NEO, sign in to MathFacts in a Flash RP, select the current level and choose Practice or Test. |
+| Progress | Filter by student to see MathFacts scores and answer times, reading scores and KeyWords typing reports. Earlier four-card scores keep their original denominator. |
 | Classroom | Start an A/B poll and open Responder on each device. Each device gets one vote. For Accelerated Reader, read Story first, then select Reading Practice quiz 1, The Red Door. This original quiz has three questions and a 50% pass mark. |
-| Receiver | View roster entries, recent radio activity and available record space. Use Refresh after a transfer. |
+| Receiver | Name a NEO, inspect storage and radio activity, check firmware, and view Wi-Fi details including the active IP and MAC. Refresh for current signal strength and recent average, low and high readings in dBm. |
+
+Each new MathFacts session has 20 cards and a 90-second scoring limit.
+The range applies to the addition pair or multiplication factors. Inverse
+cards use the same facts, so a 6–12 division card might ask for 72 ÷ 9.
+Division always has a whole-number answer and a nonzero divisor.
+The NEO controls the exercise screen. The receiver uses the answer times
+the applet reports and gives no credit for answers after 90 seconds.
+
+Use **Receiver → Rename** to assign a nickname to each NEO. Filenames
+include the device name, UTC time and record number, for example
+`Blue-NEO_2026-12-24T17-25-08Z_42.txt`. The record number keeps names
+unique when several submissions arrive in one second. Open the dashboard
+after power-up to set the clock. A file sent earlier in the same boot can
+use the elapsed time since startup. Files with no recoverable timestamp
+use `undated`.
 
 Use **Delete** on a Files card or Inbox row and confirm the item shown.
 Deleting a shelf file frees its slot. Deleting an inbox copy removes only
 that submission. Neither action changes the original on a NEO or previous
-exports. Download any copy you want to keep first. There is no undo.
+exports. **Delete all** confirms the number of inbox copies before removing
+them in small batches. New arrivals stay in the inbox. Download any copy
+you want to keep first. There is no undo. If interrupted, refresh to see
+which copies remain.
 
 In KeyWords Wireless choose **Add a student** and enter a local alias and
 PIN. Use a test student for the pre-test. The teacher upload sends every
@@ -203,7 +263,9 @@ USB users can run `python -m host.board clock --port COM3` to set the clock.
 Run `python -m unittest discover -s tests`. To check the dashboard without a
 board, run `python tests/dashboard.py chrome` with Chrome on your PATH or
 replace `chrome` with the path to its executable. This test uses a temporary
-profile and synthetic records.
+profile and synthetic records. With a standalone receiver connected,
+set `NEOLAB_TEST_PORT` to its serial port before running the unit tests
+to check all eight decks generated by the C6 without saving any results.
 
 The [bench log](docs/lab-log.md)
 records physical tests. See [protocol notes](docs/protocol.md),

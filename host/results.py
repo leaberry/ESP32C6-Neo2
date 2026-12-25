@@ -51,9 +51,9 @@ def connect(folder):
 def begin(folder, student, device):
     token = secrets.token_hex(8)
     with connect(folder) as db:
-        level, goal = db.execute("SELECT level,goal FROM students WHERE id=?", (student,)).fetchone()
+        level, = db.execute("SELECT level FROM students WHERE id=?", (student,)).fetchone()
         db.execute("INSERT INTO sessions VALUES(?,?,?,?,?,?)", (token, student, device, now(), level, ""))
-    return token, level, goal
+    return token, level, 90
 
 
 def score(payload):
@@ -62,11 +62,18 @@ def score(payload):
         raise ValueError("unknown result layout")
     flags = parts[9].split("_")
     times = parts[10].split("_")
-    if (parts[16] != "4" or parts[11] != "4" or len(flags) != 4 or len(times) != 4
+    if (parts[16] not in ("4", "20") or parts[11] != str(len(flags))
+            or not 1 <= len(flags) <= int(parts[16]) or len(times) != len(flags)
             or any(flag not in ("0", "1") for flag in flags)
             or any(not t.isdecimal() or len(t) > 7 for t in times)):
         return "incomplete", None, None, None, None
-    return "completed", flags.count("1"), flags.count("0"), len(flags), sum(map(int, times)) / 1000
+    elapsed = correct = 0
+    total = int(parts[16])
+    for flag, duration in zip(flags, times):
+        elapsed += int(duration)
+        if flag == "1" and (total == 4 or elapsed <= 90000):
+            correct += 1
+    return "completed", correct, total - correct, total, elapsed / 1000
 
 
 def index_result(db, token, payload):
@@ -123,10 +130,13 @@ def results(folder, student, details=False):
             row["goal"] = int(fields[17]) if fields[17].isdecimal() and len(fields[17]) <= 4 else None
             if details and row["status"] == "completed":
                 answers = fields[15].split("_")
-                row["items"] = [
-                    dict(number=i+1, correct=flag == "1", milliseconds=int(ms),
-                         answer=answers[i] if len(answers) == row["total"] else None)
-                    for i, (flag, ms) in enumerate(zip(fields[9].split("_"), fields[10].split("_")))
-                ]
+                row["items"] = []
+                elapsed = 0
+                for i, (flag, ms) in enumerate(zip(fields[9].split("_"), fields[10].split("_"))):
+                    elapsed += int(ms)
+                    timely = row["total"] == 4 or elapsed <= 90000
+                    row["items"].append(dict(number=i+1, correct=flag == "1" and timely,
+                                             milliseconds=int(ms),
+                                             answer=answers[i] if len(answers) == row["total"] else None))
             rows.append(row)
         return rows

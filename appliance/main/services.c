@@ -101,6 +101,67 @@ static int login(client_t *c, const char *xml, bool kw)
     return 200;
 }
 
+#define CARDS 20
+#define LIMIT_MS 90000
+
+static const char *operation(int level)
+{
+    static const char *names[] = {"Addition", "Subtraction", "Multiplication", "Division"};
+    return names[(level - 1) / 2];
+}
+
+// Each pair describes an addition or multiplication fact. Its inverse
+// gives a nonnegative difference or an exact quotient.
+static int deck(int level)
+{
+    int kind = (level - 1) / 2;
+    int lo = level % 2 ? 0 : 6, hi = lo ? 12 : 7, count = 0;
+    uint8_t pairs[64];
+    for (int a = lo; a <= hi; ++a)
+        for (int b = lo; b <= hi; ++b) {
+            if ((kind == 0 || kind == 2) && a > b)
+                continue;
+            if (kind == 3 && !b)
+                continue;
+            pairs[count++] = a * 16 + b;
+        }
+    int used = snprintf(body, sizeof(body),
+        "<SRP><MRT><RES a=\"alw\" lid=\"%d\" ti=\"%d\"><ITEMS ti=\"%d\">", level, CARDS, CARDS);
+    for (int i = 0; i < CARDS; ++i) {
+        int j = esp_random() % count;
+        int a = pairs[j] / 16, b = pairs[j] % 16;
+        pairs[j] = pairs[--count];
+        if ((kind == 0 || kind == 2) && (esp_random() & 1)) {
+            int swap = a;
+            a = b;
+            b = swap;
+        }
+        int result = kind < 2 ? a + b : a * b;
+        int left = kind % 2 ? result : a, answer = kind % 2 ? a : result;
+        int first = answer > 1 ? answer - esp_random() % 3 : 0;
+        int options[] = {first, first + 1, first + 2};
+        int key = esp_random() % 3;
+        options[answer - first] = options[key];
+        options[key] = answer;
+        int size = snprintf(body + used, sizeof(body) - used,
+            "<Q i=\"%d\" op1=\"%d\" op=\"%c\" op2=\"%d\" ans=\"%d\" ck=\"%d\" d1=\"%d\" "
+            "d2=\"%d\" d3=\"%d\" con=\"0\" if=\"1\" it=\"3\"/>",
+            i + 1, left, "+-x/"[kind], b, answer, key + 1, options[0], options[1], options[2]);
+        if (size < 0 || size >= sizeof(body) - used)
+            return 503;
+        used += size;
+    }
+    if (used + 80 >= sizeof(body))
+        return 503;
+    strcpy(body + used, "</ITEMS></RES></MRT></SRP>");
+    return 200;
+}
+
+const char *preview_lesson(int level)
+{
+    return level >= 1 && level <= 8 && deck(level) == 200 ? body : "ERROR";
+}
+
 static int math_save(int slot, client_t *c, const char *xml)
 {
     char payload[1200], *v[21];
@@ -129,17 +190,18 @@ static int math_save(int slot, client_t *c, const char *xml)
     } else if (!c->started || c->work != v[n - 1][0])
         return 400;
     else if (!c->submitted) {
-        int correct = 0, elapsed = 0;
-        if (!EQ(v[11], "4") || !EQ(v[16], "4") || strlen(v[9]) != 7)
+        int correct = 0, elapsed = 0, on_time = 0;
+        int attempted = number(v[11]);
+        if (attempted < 1 || attempted > CARDS || number(v[16]) != CARDS ||
+            strlen(v[9]) != attempted * 2 - 1)
             return 400;
         char *times = v[10];
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < attempted; i++) {
             char flag = v[9][i * 2];
-            if ((flag != '0' && flag != '1') || (i < 3 && v[9][i * 2 + 1] != '_'))
+            if ((flag != '0' && flag != '1') || (i + 1 < attempted && v[9][i * 2 + 1] != '_'))
                 return 400;
-            correct += flag == '1';
             char *sep = strchr(times, '_');
-            if ((i < 3) != !!sep)
+            if ((i + 1 < attempted) != !!sep)
                 return 400;
             if (sep)
                 *sep = 0;
@@ -147,6 +209,10 @@ static int math_save(int slot, client_t *c, const char *xml)
             if (ms < 0 || ms > 9999999)
                 return 400;
             elapsed += ms;
+            if (elapsed <= LIMIT_MS) {
+                ++on_time;
+                correct += flag == '1';
+            }
             if (sep) {
                 *sep = '_';
                 times = sep + 1;
@@ -155,9 +221,11 @@ static int math_save(int slot, client_t *c, const char *xml)
         cJSON *r = cJSON_CreateObject();
         cJSON_AddStringToObject(r, "work", v[20]);
         cJSON_AddNumberToObject(r, "level", c->level);
-        cJSON_AddNumberToObject(r, "goal", number(v[17]));
+        cJSON_AddNumberToObject(r, "goal", LIMIT_MS / 1000);
         cJSON_AddNumberToObject(r, "correct", correct);
-        cJSON_AddNumberToObject(r, "total", 4);
+        cJSON_AddNumberToObject(r, "total", CARDS);
+        cJSON_AddNumberToObject(r, "on_time", on_time);
+        cJSON_AddNumberToObject(r, "attempted", attempted);
         cJSON_AddNumberToObject(r, "ms", elapsed);
         cJSON_AddStringToObject(r, "flags", v[9]);
         cJSON_AddStringToObject(r, "times", v[10]);
@@ -204,28 +272,13 @@ static int math_request(int slot, client_t *c, const char *xml, const char *op)
                  (unsigned long)esp_random());
         snprintf(body, sizeof(body),
                  MF("sess=\"%s\" ftu=\"N\" sw=\"1\" dop=\"N\" try=\"1\" cg=\"%d\" lid=\"%d\" lc=\"%d\" "
-                    "ld=\"Addition\" ls=\"1\" w=\"P\" nc=\"0\" ng=\"4\" sec=\"90\" sg=\"90\" mas=\"N\" "
+                    "ld=\"%s\" ls=\"1\" w=\"P\" nc=\"0\" ng=\"20\" sec=\"90\" sg=\"90\" mas=\"N\" "
                     "pp=\"N\" mpp=\"N\" pf=\"1\" ai=\"1\" "
-                    "sto=\"300\" ito=\"60\" top=\"0\" k1=\"1\" k2=\"2\" k3=\"3\" tg=\"1\" tg1=\"90\" "
+                    "sto=\"90\" ito=\"60\" top=\"0\" k1=\"1\" k2=\"2\" k3=\"3\" tg=\"1\" tg1=\"90\" "
                     "tg2=\"80\" tg3=\"70\" tg4=\"60\" tg5=\"50\""),
-                 c->token, cfg.students[id - 1].goal, c->level, c->level);
+                 c->token, LIMIT_MS / 1000, c->level, c->level, operation(c->level));
     } else if (EQ(op, "gsd") && *c->token && value(xml, "lid") == c->level) {
-        static const int sums[][2] = {{1, 2}, {2, 3}, {3, 4}, {5, 3}, {6, 5}, {8, 4}, {7, 8}, {9, 7}};
-        int used = snprintf(body, sizeof(body),
-                            "<SRP><MRT><RES a=\"alw\" lid=\"%d\" ti=\"4\"><ITEMS ti=\"4\">", c->level);
-        for (int i = 0; i < 4; i++) {
-            int j = (c->level - 1) * 4 + i, a = sums[j][0], b = sums[j][1], s = a + b,
-                k = "2132"[i] - '0';
-            used += snprintf(body + used, sizeof(body) - used,
-                             "<Q i=\"%d\" op1=\"%d\" op=\"+\" op2=\"%d\" ans=\"%d\" ck=\"%d\" d1=\"%d\" "
-                             "d2=\"%d\" d3=\"%d\" con=\"0\" if=\"1\" it=\"3\"/>",
-                             i + 1, a, b, s, k, k == 1 ? s : s - 1,
-                             k == 1   ? s - 1
-                             : k == 2 ? s
-                                      : s + 1,
-                             k == 3 ? s : s + 1);
-        }
-        strcat(body, "</ITEMS></RES></MRT></SRP>");
+        return deck(c->level);
     } else
         return 501;
     return 200;

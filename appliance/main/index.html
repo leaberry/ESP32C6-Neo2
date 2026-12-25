@@ -55,7 +55,7 @@ const grid=items=>'<div class="grid">'+items.join('')+'</div>'
 const card=body=>'<section class="card">'+body+'</section>'
 const table=(cols,list)=>list.length?'<div class="table"><table><thead><tr>'+cols.map(c=>'<th>'+c+'</th>').join('')+'</tr></thead><tbody>'+list.map(r=>'<tr>'+r.map((v,i)=>'<td data-label="'+cols[i]+'">'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<div class="summary">No entries yet.</div>'
 const summary=items=>'<div class="summary">'+items.map(([v,k])=>'<span><b>'+esc(v)+'</b>'+esc(k)+'</span>').join('')+'</div>'
-const when=r=>r.time?new Date(r.time*1000).toLocaleString():'Entry '+r.id
+const when=r=>received(r)?new Date(received(r)*1000).toLocaleString():'Undated #'+r.id
 const byType=t=>rows.filter(r=>r.type===t).reverse()
 const fmt=n=>(n/1024).toFixed(1)+' KB'
 function note(s){clearTimeout(toast);$('notice').textContent=s;$('notice').hidden=false;toast=setTimeout(()=>$('notice').hidden=true,5000)}
@@ -93,7 +93,145 @@ async function reload(){
 function save(name,text,type='text/plain'){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
+const deviceName=r=>r.device||site.devices.find(d=>d.slot===r.slot)?.name||'NEO '+r.slot
+const startTimes=new Map()
+const received=r=>r.time||(r.boot&&r.boot===site.boot?startTimes.get(r.boot)+r.seconds:0)
+function filename(r){
+ const name=deviceName(r).replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'')||'NEO-'+r.slot
+ const t=received(r)
+ const stamp=t?new Date(t*1000).toISOString().slice(0,19).replaceAll(':','-')+'Z':'undated'
+ return name+'_'+stamp+'_'+r.id
+}
+// Store the text as UTF-8 in an uncompressed ZIP. The browser does all
+// the work and the receiver never needs space for a second copy.
+function inboxZip(inbox){
+ const utf8=new TextEncoder(), files=[],directory=[]
+ let offset=0,size=0
+ for(const r of inbox){
+  const name=utf8.encode(filename(r)+'.txt'),data=utf8.encode(r.text.replaceAll('\r','\n'))
+  let crc=-1
+  for(const b of data){
+   crc^=b
+   for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)
+  }
+  const entry=new DataView(new ArrayBuffer(30))
+  const d=received(r)?new Date(received(r)*1000):new Date(Date.UTC(1980,0,1))
+  entry.setUint32(0,0x04034b50,true)
+  entry.setUint16(4,20,true)
+  entry.setUint16(6,2048,true)
+  entry.setUint16(10,d.getUTCHours()*2048+d.getUTCMinutes()*32+(d.getUTCSeconds()>>1),true)
+  entry.setUint16(12,(d.getUTCFullYear()-1980)*512+(d.getUTCMonth()+1)*32+d.getUTCDate(),true)
+  entry.setUint32(14,~crc,true)
+  entry.setUint32(18,data.length,true)
+  entry.setUint32(22,data.length,true)
+  entry.setUint16(26,name.length,true)
+  files.push(entry,name,data)
+  const index=new DataView(new ArrayBuffer(46))
+  index.setUint32(0,0x02014b50,true)
+  index.setUint16(4,20,true)
+  new Uint8Array(index.buffer,6,26).set(new Uint8Array(entry.buffer,4,26))
+  index.setUint32(42,offset,true)
+  directory.push(index,name)
+  size+=46+name.length
+  offset+=30+name.length+data.length
+ }
+ const end=new DataView(new ArrayBuffer(22))
+ end.setUint32(0,0x06054b50,true)
+ end.setUint16(8,inbox.length,true)
+ end.setUint16(10,inbox.length,true)
+ end.setUint32(12,size,true)
+ end.setUint32(16,offset,true)
+ return new Blob([...files,...directory,end],{type:'application/zip'})
+}
+function emptyInbox(){
+ const ids=byType('inbox').map(r=>r.id)
+ if(!ids.length)return
+ const m=$('modal')
+ form('empty',0,'Delete '+ids.length+' inbox '+(ids.length===1?'copy':'copies')+'?',
+  '<p>This permanently removes the copies shown here. Files still on a NEO, new arrivals, the writing shelf and progress stay intact.</p>'+button('Download ZIP first','zip'),'Delete')
+ m.querySelector('form').onsubmit=async e=>{
+  e.preventDefault()
+  m.oncancel=ev=>ev.preventDefault()
+  m.querySelectorAll('button').forEach(b=>b.disabled=true)
+  let done=0
+  try{
+   while(done<ids.length){
+    $('error').textContent='Deleting… '+done+' / '+ids.length
+    const batch=ids.slice(done,done+8)
+    await api('/change',{op:'delete-batch',ids:batch})
+    done+=batch.length
+   }
+   note('Deleted '+done+' inbox '+(done===1?'copy':'copies'))
+  }catch(err){note('Deletion stopped. Refresh to check remaining copies. '+err.message)}
+  finally{m.oncancel=null;m.close();rows=[];await reload()}
+ }
+}
+function receiverInfo(){
+ const w=site.wifi||{},home=site.wifi_mode==='home'
+ let signal=home?'No signal sample yet':(w.clients??0)+' connected clients'
+ if(home&&Number.isFinite(w.rssi)){
+  const quality=w.rssi>=-55?'Excellent':w.rssi>=-67?'Good':w.rssi>=-75?'Fair':'Weak'
+  signal='<b>'+quality+' · '+w.rssi+' dBm</b>'
+  if(Number.isFinite(w.average))signal+='<br>Recent average '+w.average+' dBm<br>Range '+w.low+' to '+w.high+' dBm'
+  signal+='<br>Disconnects since boot · '+w.drops
+ }
+ const update=site.ota_size?(site.default_admin?'Change the default password to enable updates.':site.verifying?'Checking this update. Refresh in a few seconds.':button('Update firmware','update')):'USB updates only'
+ return grid([
+  card('<h2>'+(home?'Home Wi-Fi':'Setup Wi-Fi')+'</h2><p>'+esc(w.ssid)+' · Channel '+esc(w.channel)+'<br>IP · '+esc(w.ip)+'<br>MAC · '+esc(w.mac)+'<br>Host · '+esc(w.hostname)+'</p>'),
+  card('<h2>'+(home?'Signal strength':'Access point')+'</h2><p>'+signal+'</p><small>'+(home?'Samples every five seconds for up to a minute. Tap Refresh for the latest reading.':'Router signal readings appear on home Wi-Fi.')+'</small>'),
+  card('<h2>Firmware</h2><p>'+esc(site.build)+'<br>Build ID · '+esc(site.build_id)+'<br>ESP32-C6 · '+site.flash_mb+' MB · '+esc(site.slot)+'</p><footer>'+update+'</footer>')])
+}
+function updateFirmware(){
+ const m=$('modal')
+ form('update',0,'Update firmware',
+  '<p>Choose a trusted 8 MB NeoLab <b>neolab.bin</b> application. Finish any NEO sessions and export the site first. Keep power connected until the receiver restarts.</p>'+
+  '<label for="image">Application file</label><input id="image" type="file" accept=".bin" required>'+
+  field('current','Dashboard password','','type="password" required autocomplete="current-password"')+
+  '<progress hidden style="width:100%;margin-top:20px"></progress><p role="status" id="upload-status"></p>','Install and restart')
+ const f=m.querySelector('form'),bar=m.querySelector('progress')
+ m.addEventListener('close',()=>f.reset(),{once:true})
+ f.onsubmit=async e=>{
+  e.preventDefault()
+  const file=$('image').files[0], status=$('upload-status')
+  $('error').textContent=''
+  if(!file||file.size<4096||file.size>site.ota_size){$('error').textContent='Check the application file size.';return}
+  m.oncancel=event=>event.preventDefault()
+  f.querySelectorAll('button').forEach(b=>b.disabled=true)
+  try{
+   const password=$('f-current').value
+   $('f-current').value=''
+   bar.hidden=false
+   status.textContent='Uploading…'
+   await new Promise((resolve,reject)=>{
+    const x=new XMLHttpRequest()
+    x.open('POST','/update')
+    x.setRequestHeader('X-NeoLab','1')
+    x.setRequestHeader('X-NeoLab-Admin','Basic '+btoa('admin:'+password))
+    x.timeout=180000
+    x.upload.onprogress=e=>{if(e.lengthComputable)bar.value=e.loaded/e.total}
+    x.onload=()=>x.status===200?resolve():reject(Error(x.responseText||'Upload failed.'))
+    x.onerror=x.ontimeout=()=>reject(Error('Connection lost. Check the running build before retrying.'))
+    x.send(file)
+   })
+   f.reset()
+   bar.removeAttribute('value')
+   status.textContent='Image verified. Waiting for the receiver to restart…'
+   for(let i=0;i<18;i++){
+    await new Promise(resolve=>setTimeout(resolve,3000))
+    try{
+     const next=await api('/state')
+     if(next.build_id!==site.build_id&&!next.verifying){location.reload();return}
+    }catch{}
+   }
+   status.textContent='Reconnect to the receiver and check the build under Receiver.'
+  }catch(err){$('error').textContent=err.message;status.textContent=''}
+  finally{m.oncancel=null;bar.hidden=true;f.querySelectorAll('button').forEach(b=>b.disabled=false)}
+ }
+}
+const assignments=['Addition','Subtraction','Multiplication','Division'].flatMap(op=>[op+' · 0–7',op+' · 6–12'])
+const total=r=>r.total||r.flags?.split('_').length||4
 function render(){
+ if(site.boot&&!startTimes.has(site.boot))startTimes.set(site.boot,Math.floor(Date.now()/1000)-site.uptime)
  $('site').textContent=site.site
  $('tabs').innerHTML=labels.map((l,i)=>button(l,'tab',i,i===tab?'active':'')).join('')
  if(needsHistory()){$('main').textContent='Loading records…';return}
@@ -101,12 +239,12 @@ function render(){
  let html=''
  if(tab===0)html=title('Writing shelf','Open a blank AlphaWord slot and press Cmd+O to choose a published file.',site.files.length<8?button('+ New file','file',0,''):'')+
  grid(site.files.map(f=>card('<div class="row"><h2>'+esc(f.title)+'</h2>'+tag(f.published?'Published':'Draft',f.published?'':'off')+'</div><div class="paper">'+esc(f.text.slice(0,180))+'</div><footer><small>'+f.text.length+' / 1200</small><div class="cell-actions">'+button('Edit file','file',f.id)+button('Delete','delete-file',f.id,'danger')+'</div></footer>')))
- if(tab===1)html=title('Inbox','Press Cmd+Send in AlphaWord to send a copy. Refresh to see new arrivals.')+
- table(['Received','Device','Text',''],inbox.map(r=>[when(r),'NEO '+r.slot,esc(r.text.slice(0,35)),'<div class="cell-actions">'+button('Read','read',r.id)+button('Download','download',r.id)+button('Delete','delete-inbox',r.id,'danger')+'</div>']))
+ if(tab===1)html=title('Inbox','Use Cmd+Send in AlphaWord. Download filenames use UTC. Refresh to see new arrivals.',inbox.length?'<div class="cell-actions">'+button('Download all (.zip)','zip',0,'')+button('Delete all','empty',0,'danger')+'</div>':'')+
+ table(['Received','Device','Text',''],inbox.map(r=>[when(r),esc(deviceName(r)),esc(r.text.slice(0,35)),'<div class="cell-actions">'+button('Read','read',r.id)+button('Download','download',r.id)+button('Delete','delete-inbox',r.id,'danger')+'</div>']))
  if(tab===2)html=title('Students','Use aliases and disposable PINs. NEO radio traffic is unencrypted.',site.students.length<16?button('+ New student','student',0,''):'')+
  grid(site.students.map(s=>{
  const work=math.filter(r=>r.student===s.id)
- return card('<div class="row"><h2>'+esc(s.login)+'</h2>'+tag(s.enabled?'Active':'Paused',s.enabled?'':'off')+'</div><p>MathFacts · Addition '+s.level+'<br>Time goal · '+s.goal+' seconds</p><footer><small>'+work.length+' completed</small>'+button('Edit assignment','student',s.id)+'</footer>')
+ return card('<div class="row"><h2>'+esc(s.login)+'</h2>'+tag(s.enabled?'Active':'Paused',s.enabled?'':'off')+'</div><p>MathFacts · '+assignments[s.level-1]+'<br>20 cards · 90 seconds</p><footer><small>'+work.length+' completed</small>'+button('Edit assignment','student',s.id)+'</footer>')
  }))
  if(tab===3){
  html=title('Progress','Completed MathFacts sessions, reading quizzes and typing tests.')+
@@ -116,12 +254,12 @@ function render(){
  grid([card('<div>'+tag('Poll '+site.poll,'mark')+'</div><h2>'+esc(site.prompt)+'</h2>'+summary([1,2].map(n=>[site.devices.filter(d=>d.vote===n).length,'voted '+(n===1?'A':'B')]))),
  card('<div>'+tag('Reading Practice')+'</div><h2>The Red Door</h2><p>Read Story on the writing shelf. Open Accelerated Reader and enter quiz 1. Two correct answers out of three earn a pass.</p>')])+
  table(['NEO','Current vote','Last request'],site.devices.map(d=>[d.slot,['Waiting','A','B'][d.vote],d.age<0?'No activity':d.age+'s ago']))
- if(tab===5)html=title('Receiver',site.wifi_mode==='home'?'Connected through your home network. Use USB to change Wi-Fi.':'Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+
+ if(tab===5)html=title('Receiver',site.wifi_mode==='home'?'Connected through your home network. Use USB to change Wi-Fi.':'Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+receiverInfo()+
  grid([card('<h2>'+esc(site.site)+'</h2><p>NEO network · '+esc(site.network)+'<br>Radio channel · 20<br>Paired devices · '+site.devices.length+' / 16</p><footer>'+button('Pair a NEO','pair')+'</footer>'),
  card('<h2>Dashboard login</h2><p>Username · <b>admin</b><br>'+(site.default_admin?'Change the default password to protect your classroom.':'Your dashboard and Wi-Fi passwords are separate.')+'</p><footer>'+button('Change password','admin')+'</footer>'),
  card('<h2>Storage</h2><p>'+fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+(site.last-(site.removed||0))+' records saved on flash</p><small>Export a copy regularly. Exports omit passwords, PINs and device addresses.</small>')])+
  (site.pairing?'<div class="summary">Pairing is open. On one NEO, search for networks and select '+esc(site.network)+'. Refresh to check enrollment.</div>':'')+
- table(['Device','Last contact'],site.devices.map(d=>['NEO '+d.slot,d.age<0?'No activity':d.age+'s ago']))+
+ table(['Device','Name','Last contact',''],site.devices.map(d=>['NEO '+d.slot,esc(d.name||'—'),d.age<0?'No activity':d.age+'s ago',button('Rename','device',d.slot)]))+
  '<p style="margin-top:16px">Last request · '+esc(site.status||'None since startup')+'</p>'
  if(site.wifi_mode==='setup'&&(tab===0||tab===5)){
   html='<div class="summary row"><span><b>Wi-Fi setup</b><br>Join your home network or keep using this private access point.</span>'+button('Set up Wi-Fi','wifi',0,'')+'</div>'+html
@@ -135,8 +273,8 @@ function render(){
 function progress(){
  const id=+$('filter').value, list=t=>byType(t).filter(r=>!id||r.student===id)
  const m=list('math'),r=list('reading'),t=list('typing')
- $('report').innerHTML=summary([[m.length,m.length===1?'math session':'math sessions'],[m.reduce((a,b)=>a+b.correct,0)+' / '+m.length*4,'correct'],[r.length,r.length===1?'reading quiz':'reading quizzes'],[t.length,t.length===1?'typing upload':'typing uploads']])+
- '<h2>MathFacts</h2>'+table(['When','Student','Activity','Level','Score','Time / goal',''],m.map(x=>[when(x),esc(x.login),x.work==='P'?'Practice':'Test',x.level,x.correct+'/4',(x.ms/1000)+'s / '+x.goal+'s',button('Details','detail',x.id)]))+
+ $('report').innerHTML=summary([[m.length,m.length===1?'math session':'math sessions'],[m.reduce((a,b)=>a+b.correct,0)+' / '+m.reduce((a,b)=>a+total(b),0),'correct'],[r.length,r.length===1?'reading quiz':'reading quizzes'],[t.length,t.length===1?'typing upload':'typing uploads']])+
+ '<h2>MathFacts</h2>'+table(['When','Student','Activity','Level','Score','Time / goal',''],m.map(x=>[when(x),esc(x.login),x.work==='P'?'Practice':'Test',total(x)===4?'Addition '+x.level:assignments[x.level-1],x.correct+'/'+total(x),(x.ms/1000)+'s / '+x.goal+'s'+(x.ms>x.goal*1000?' · Time up':''),button('Details','detail',x.id)]))+
  '<h2 style="margin-top:28px">Reading</h2>'+table(['When','Student','Quiz','Score'],r.map(x=>[when(x),esc(x.login),esc(x.quiz),x.correct+'/3']))+
  '<h2 style="margin-top:28px">KeyWords</h2>'+table(['When','Student','Lesson','Words/min','Errors'],t.flatMap(x=>x.lessons.map(l=>[when(x),esc(x.login),l.lesson,l.wpm,l.errors])))
 }
@@ -160,7 +298,7 @@ function form(op,id,h,content,submit='Save',extra={}){
    return
   }
   data.enabled=!!data.enabled
-  if(op==='student'){data.goal=+data.goal;data.level=+data.level}
+  if(op==='student'){data.level=+data.level}
   e.submitter.disabled=true
   try{
    await api('/change',op==='admin'?{op,current:data.current,password:data.password,confirm:data.confirm}:{op,id,...data,...extra})
@@ -225,6 +363,10 @@ document.addEventListener('click',e=>{
  if(op==='tab'){tab=id;render();reload()}
  if(op==='close')$('modal').close()
  if(op==='wifi')configureWifi()
+ if(op==='zip')save('NeoLab-inbox-'+new Date().toISOString().slice(0,10)+'.zip',inboxZip(byType('inbox')),'application/zip')
+ if(op==='empty')emptyInbox()
+ if(op==='update')updateFirmware()
+ if(op==='device')form(op,id,'Rename NEO '+id,field('name','Device name',site.devices.find(d=>d.slot===id).name,'maxlength="24"')+'<small>Use a short nickname for inbox filenames. Leave blank to use NEO '+id+'.</small>')
  if(op==='admin'){
   const attrs='type="password" required minlength="4" maxlength="63" '
   form(op,0,'Change password','<p>Choose a unique password for the admin account. Your Wi-Fi settings and student PINs stay the same.</p>'+
@@ -254,28 +396,29 @@ document.addEventListener('click',e=>{
   form(op,id||site.students.length+1,s?'Edit student':'New student',
     field('login','Login alias',s?.login,'required maxlength="16" pattern="[a-z0-9]+" autocomplete="off"')+
     field('pin',s?'New PIN (leave blank to keep)':'Disposable PIN','','type="password" inputmode="numeric" pattern="[0-9]{4,8}" autocomplete="new-password" '+(s?'':'required'))+
-    '<small>Use 4 to 8 digits. Never reuse a personal PIN.</small><label for="level">Addition assignment</label><select name="level" id="level"><option value="1">Level 1 · sums up to 8</option><option value="2" '+(s?.level===2?'selected':'')+'>Level 2 · sums up to 16</option></select>'+
-    field('goal','Time goal in seconds',s?.goal??90,'type="number" required min="5" max="300"')+check('Allow login',s?.enabled??true))
+    '<small>Use 4 to 8 digits. Never reuse a personal PIN.</small><label for="level">MathFacts assignment</label><select name="level" id="level">'+assignments.map((label,i)=>'<option value="'+(i+1)+'" '+(i+1===s?.level?'selected':'')+'>'+label+'</option>').join('')+'</select><small>20 cards per session. Only answers within 90 seconds count.</small>'+check('Allow login',s?.enabled??true))
  }
  if(op==='site')form(op,0,'Receiver settings',field('site','Classroom name',site.site,'required maxlength="32"')+field('network','NEO network name',site.network,'required maxlength="8" pattern="[A-Za-z0-9]+"')+'<small>After renaming, search for networks again. Your Wi-Fi name stays the same.</small>')
  if(op==='pair')form(op,0,'Pair one NEO','<p>Keep other devices idle. Select Search for Networks on the new NEO and choose '+esc(site.network)+' within 45 seconds. The first new device to request a connection joins the roster.</p>','Start pairing')
  if(op==='poll')form(op,0,'New A/B poll',field('prompt','Question with A and B choices',site.prompt,'required maxlength="60"')+'<small>A new poll clears current votes. Earlier responses stay in the export.</small>','Start poll')
- if(op==='detail')form(op,id,'MathFacts · '+row.correct+' of 4',table(['Question','Result','Time'],row.flags.split('_').map((v,i)=>[i+1,v==='1'?'Correct':'Missed',Number(row.times.split('_')[i])/1000+'s'])),null)
- if(op==='read')form(op,id,'NEO '+row.slot+' · '+when(row),'<pre>'+esc(row.text)+'</pre>'+button('Save text','download',id)+' '+button('Original bytes','raw',id),null)
- if(op==='download')save('neo-'+row.slot+'-'+id+'.txt',row.text.replaceAll('\r','\n'))
- if(op==='raw')save('neo-'+row.slot+'-'+id+'.bin',Uint8Array.from(row.text,c=>c.charCodeAt(0)),'application/octet-stream')
+ if(op==='detail')form(op,id,'MathFacts · '+row.correct+' of '+total(row),table(['Question','Result','Time'],row.flags.split('_').map((v,i)=>[i+1,i>=row.on_time?'Time up':v==='1'?'Correct':'Missed',Number(row.times.split('_')[i])/1000+'s'])),null)
+ if(op==='read')form(op,id,deviceName(row)+' · '+when(row),'<pre>'+esc(row.text)+'</pre>'+button('Save text','download',id)+' '+button('Original bytes','raw',id),null)
+ if(op==='download')save(filename(row)+'.txt',row.text.replaceAll('\r','\n'))
+ if(op==='raw')save(filename(row)+'.bin',Uint8Array.from(row.text,c=>c.charCodeAt(0)),'application/octet-stream')
 })
 $('refresh').onclick=reload
 $('export').onclick=async()=>{
  try{
   const s=await api('/state'),h=await api('/history')
   if(s.last!==h.length)throw Error('Data changed. Try exporting again.')
+  delete s.wifi
+  for(const row of h)if(!row.time&&row.boot===s.boot&&s.boot===site.boot)row.time=received(row)
   save('neolab-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify({version:1,site:s,history:h},null,2),'application/json')
  }catch(err){note(err.message)}
 }
 const initialData=$('initial').textContent
 if(initialData){
- site=JSON.parse(atob(initialData))
+ site=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(initialData),c=>c.charCodeAt(0))))
  render()
 }else reload()
 api('/change',{op:'clock',time:Math.floor(Date.now()/1000),load_ms:Math.round(performance.now())}).catch(()=>{})

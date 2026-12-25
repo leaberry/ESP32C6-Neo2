@@ -68,16 +68,16 @@ enter a school login. This host has no connection to Renaissance Place.
 Keep the PC account and local database private. Anyone with access to
 this Windows profile can read the results.
 
-Choose the current level and start practice or a test. Finish the four
+Choose the current level and start practice or a test. Finish the 20
 problems and wait for scoring. If a radio timeout offers Retry, use it
 before leaving the exercise. Start a new login after a host restart if
 the NEO cannot resume. A saved start alone does not count as a score.
 
 Use the parent commands in a second window. Assignments apply on the next
-current-level request. Level 1 covers sums up to 8 and level 2 has sums
-over 10. Select Practice or Test on the NEO. The default goal is 90 seconds.
-The optional `--goal` accepts 5 to 300 seconds. Omit it to keep the existing
-goal. The report shows P for practice and T for test. Elapsed time and goal
+current-level request. Levels 1–2 cover addition, 3–4 subtraction, 5–6
+multiplication and 7–8 division. Odd levels use 0–7 and even levels use
+6–12. Both Practice and Test have a 90-second scoring limit.
+The report shows P for practice and T for test. Elapsed time and goal
 are in seconds. Use `--details` to see answers and item times in milliseconds.
 
 ```powershell

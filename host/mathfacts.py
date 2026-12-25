@@ -1,7 +1,32 @@
 """Experimental local RP adapter for synthetic accounts only."""
 from xml.etree import ElementTree as ET
+from random import SystemRandom
 from . import results
 from .classroom import account
+
+
+def deck(level):
+    random = SystemRandom()
+    kind = (level - 1) // 2
+    values = range(8) if level % 2 else range(6, 13)
+    pairs = [(x, y) for x in values for y in values
+             if (kind % 2 or x <= y) and (kind != 3 or y)]
+    items = []
+    for i, (a, b) in enumerate(random.sample(pairs, 20), 1):
+        if kind % 2 == 0 and random.randrange(2):
+            a, b = b, a
+        result = a + b if kind < 2 else a * b
+        if kind % 2:
+            a, result = result, a
+        low = max(0, result - random.randrange(3))
+        choices = list(range(low, low + 3))
+        random.shuffle(choices)
+        key = choices.index(result) + 1
+        items.append(f'<Q i="{i}" op1="{a}" op="{"+-x/"[kind]}" op2="{b}" ans="{result}" '
+                     f'ck="{key}" d1="{choices[0]}" d2="{choices[1]}" d3="{choices[2]}" '
+                     'con="0" if="1" it="3"/>')
+    return (f'<SRP><MRT><RES a="alw" lid="{level}" ti="20"><ITEMS ti="20">' +
+            ''.join(items) + '</ITEMS></RES></MRT></SRP>').encode()
 
 
 class Practice:
@@ -78,25 +103,15 @@ class Practice:
             return msg.response(b'<SRP><MRT><RES a="alw" lvl=""/></MRT></SRP>')
         if op == "ptd":
             self.session, self.level, goal = results.begin(self.folder, self.student, self.device)
+            name = ("Addition", "Subtraction", "Multiplication", "Division")[(self.level - 1) // 2]
             xml = (f'<SRP><MRT><RES a="alw" sess="{self.session}" ftu="N" sw="1" dop="N" '
-                   f'try="1" cg="{goal}" lid="{self.level}" lc="{self.level}" ld="Addition" ls="1" w="P" nc="0" '
-                   'ng="4" sec="90" sg="90" mas="N" pp="N" mpp="N" pf="1" ai="1" '
-                   'sto="300" ito="60" top="0" k1="1" k2="2" k3="3" tg="1" '
+                   f'try="1" cg="{goal}" lid="{self.level}" lc="{self.level}" ld="{name}" ls="1" w="P" nc="0" '
+                   'ng="20" sec="90" sg="90" mas="N" pp="N" mpp="N" pf="1" ai="1" '
+                   'sto="90" ito="60" top="0" k1="1" k2="2" k3="3" tg="1" '
                    'tg1="90" tg2="80" tg3="70" tg4="60" tg5="50"/></MRT></SRP>')
             return msg.response(xml.encode())
         if op == "gsd" and self.session and params.get("lid") == str(self.level):
             log(work=params.get("w", "")[:1])
-            questions = [(1, 2), (2, 3), (3, 4), (5, 3)]
-            if self.level == 2:
-                questions = [(6, 5), (8, 4), (7, 8), (9, 7)]
-            xml = f'<SRP><MRT><RES a="alw" lid="{self.level}" ti="4"><ITEMS ti="4">'
-            for i, (a, b) in enumerate(questions, 1):
-                ans = a + b
-                key = (2, 1, 3, 2)[i - 1]
-                options = [ans - 1, ans + 1]
-                options.insert(key - 1, ans)
-                xml += (f'<Q i="{i}" op1="{a}" op="+" op2="{b}" ans="{ans}" '
-                        f'ck="{key}" d1="{options[0]}" d2="{options[1]}" d3="{options[2]}" con="0" if="1" it="3"/>')
-            return msg.response((xml + '</ITEMS></RES></MRT></SRP>').encode())
+            return msg.response(deck(self.level))
         log(unsupported=op)
         return msg.response(code=501)

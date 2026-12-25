@@ -39,6 +39,7 @@ def open_board(device):
 
 def export(port, path):
     state = json.loads(request(port, "STATE"))
+    state.pop("wifi", None)
     with path.open("x", encoding="utf-8") as out:
         out.write('{"version":1,"site":')
         json.dump(state, out)

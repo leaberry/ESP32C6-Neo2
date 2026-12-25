@@ -1,6 +1,9 @@
 """Run the embedded page in a scratch Chrome profile with synthetic records."""
 import base64
 import json
+import io
+import re
+from zipfile import ZipFile
 from pathlib import Path
 import subprocess
 import sys
@@ -8,7 +11,10 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SITE = dict(site="Class", network="NeoLab", prompt="A Blue, B Green", poll=42,
-            devices=[dict(slot=1, age=10, vote=0)], used=100, capacity=1000,
+            devices=[dict(slot=1, age=10, vote=0, name="Blue NEO")], used=100, capacity=1000,
+            build="nl1-abcdef", build_id="abcd1234", flash_mb=4, ota_size=0,
+            wifi_mode="home", wifi=dict(ssid="<network>", ip="192.0.2.1", mac="test", rssi=-53,
+                                        low=-61, high=-52, average=-58, drops=2, channel=1),
             last=2, files=[dict(id=1, title="Journal", text="First\rSecond", published=True)],
             students=[dict(id=1, login="test1", enabled=True, goal=90, level=1)])
 ROWS = [dict(id=1, type="inbox", text="A\rB\x81", slot=1),
@@ -28,6 +34,13 @@ window.fetch=async(url,opts)=>{
   changes.push(change)
   if(change.op==='clock')return new Promise(()=>{})
   if(change.op==='admin')initial.default_admin=false
+  if(change.op==='delete-batch'){
+   for(const id of change.ids){
+    if(results[id-1].type!=='inbox')throw Error('Non-inbox delete')
+    results[id-1]={id,type:'deleted'}
+    initial.removed++
+   }
+  }
   if(change.op==='delete-inbox'){
    results[0]={id:1,type:'deleted'}
    initial.removed=1
@@ -64,19 +77,32 @@ async function exercise(){
  choose('tab',2)
  await tick()
  choose('student',1)
- $('level').value='2'
- $('f-goal').value='75'
+ equal($('level').options.length,8)
+ $('level').value='8'
  document.querySelector('button[type="submit"]').click()
  await tick()
- equal(changes[2],{op:'student',id:1,login:'test1',pin:'',level:2,goal:75,enabled:true})
+ equal(changes[2],{op:'student',id:1,login:'test1',pin:'',level:8,enabled:true})
  choose('tab',3)
  await tick()
  choose('detail',2)
  equal($('modal').innerText.includes('4 of 4'),true)
  choose('close')
  for(const n of [4,5]){choose('tab',n);await tick();equal($('main').querySelector('h1').textContent,labels[n])}
+ equal(document.querySelector('[data-go=update]'),null)
+ for(const word of ['-53 dBm','192.0.2.1','<network>','nl1-abcdef','USB updates only'])equal($('main').innerText.includes(word),true)
+ choose('device',1)
+ equal($('f-name').value,'Blue NEO')
+ choose('close')
+ initial.flash_mb=8
+ initial.ota_size=1048576
+ await reload()
+ choose('update')
+ equal($('image').accept,'.bin')
+ choose('close')
  await $('export').onclick()
- equal(JSON.parse(await downloads[2].text()),{version:1,site:initial,history:results})
+ const exported={...initial}
+ delete exported.wifi
+ equal(JSON.parse(await downloads[2].text()),{version:1,site:exported,history:results})
  choose('tab',1)
  await tick()
  choose('delete-inbox',1)
@@ -87,6 +113,22 @@ async function exercise(){
  await tick()
  equal(changes.at(-1).op,'delete-inbox')
  equal(document.querySelector('[data-go=read]'),null)
+ for(let i=3;i<=12;i++)results.push({id:i,type:'inbox',slot:1,text:'Line\r'+i,time:1735689600})
+ initial.last=12
+ await reload()
+ choose('zip',0)
+ const zip=btoa(String.fromCharCode(...new Uint8Array(await downloads.at(-1).arrayBuffer())))
+ choose('empty',0)
+ choose('close')
+ equal(results[2].type,'inbox')
+ choose('empty',0)
+ results.push({id:13,type:'inbox',slot:1,text:'New arrival'})
+ initial.last=13
+ document.querySelector('button[type="submit"]').click()
+ await tick()
+ equal(results.filter(r=>r.type==='inbox').map(r=>r.id),[13])
+ equal(results[1].type,'math')
+ equal(changes.filter(c=>c.op==='delete-batch').length,2)
  initial.files.push({id:2,title:'Keep',text:'Second',published:true})
  choose('tab',0)
  await tick()
@@ -147,7 +189,7 @@ async function exercise(){
  await tick()
  equal(document.querySelector('a').textContent,'Sign in again')
  equal(document.body.innerHTML.includes('second test secret'),false)
- document.body.textContent='DASHBOARD_OK'
+ document.body.textContent='DASHBOARD_OK '+zip
 }
 exercise().catch(e=>document.body.textContent='FAILED '+e.message)
 """
@@ -168,9 +210,14 @@ def run(browser):
                             "--no-first-run", "--disable-background-networking",
                             f"--user-data-dir={folder}/profile", "--virtual-time-budget=10000",
                             "--dump-dom", path.as_uri()], capture_output=True, timeout=45, check=True)
-        if b"<body>DASHBOARD_OK</body>" not in p.stdout:
+        match = re.search(rb"<body>DASHBOARD_OK ([^<]+)</body>", p.stdout)
+        if not match:
             html = p.stdout.decode(errors="replace").split("<body>")[-1]
             raise RuntimeError(html.split('<main id="main">')[-1][:300])
+        with ZipFile(io.BytesIO(base64.b64decode(match[1]))) as archive:
+            assert len(archive.namelist()) == 10 and archive.testzip() is None
+            for i in range(3, 13):
+                assert archive.read(f"Blue-NEO_2025-01-01T00-00-00Z_{i}.txt") == f"Line\n{i}".encode()
     print("Dashboard forms, password changes, Wi-Fi setup, tabs, downloads and site export passed")
 
 
