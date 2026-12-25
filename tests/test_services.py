@@ -85,5 +85,7 @@ class ServiceTest(unittest.TestCase):
         self.login()
         self.assertEqual(self.math("grtw", 'uid="1" cid="1" sid="2"').route, "401")
         self.assertIn(b'lvl=""', self.math("grtw", 'uid="1" cid="1" sid="1"').body)
+        self.assertIn(b'dop="N"', self.math("gdp", 'uid="1" cid="1" sid="1" lid="8"').body)
+        self.assertIn(b'a="alw"', self.math("st", 'uid="1" cid="1" sid="1" top="P_8"').body)
         self.assertEqual(self.math("lk", 'uid="1" cmd="u"').route, "200")
         self.assertEqual(self.math("grtw", 'uid="1" cid="1" sid="1"').route, "401")

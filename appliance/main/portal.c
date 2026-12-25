@@ -16,6 +16,7 @@
 #include <stdatomic.h>
 
 extern const char page[] asm("_binary_index_html_start");
+extern const char icon[] asm("_binary_favicon_svg_start");
 static char ssid[24];
 static unsigned page_views;
 static atomic_uint probes, joins, leases, disconnects, last_reason, last_join;
@@ -171,6 +172,11 @@ static esp_err_t web(httpd_req_t *req)
         *port = 0;
     if (strcmp(host, ip) && (mode != NET_HOME || strcasecmp(host, network_hostname())))
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Use the receiver address");
+    if (!strcmp(req->uri, "/favicon.svg") || !strcmp(req->uri, "/favicon.ico")) {
+        httpd_resp_set_type(req, "image/svg+xml");
+        httpd_resp_set_hdr(req, "Cache-Control", "public, max-age=86400");
+        return httpd_resp_sendstr(req, icon);
+    }
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
@@ -311,14 +317,16 @@ void portal_start(void)
     tcpip_callback_wait(start_counter, NULL);
     httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
     conf.stack_size = 8192;
+    conf.max_uri_handlers = 9;
     conf.open_fn = web_open;
     conf.recv_wait_timeout = 6;
     conf.send_wait_timeout = 2;
     conf.lru_purge_enable = true;
     httpd_handle_t server = NULL;
     ESP_ERROR_CHECK(httpd_start(&server, &conf));
-    const char *routes[] = {"/", "/state", "/history", "/change", "/wifi", "/wifi"};
-    for (int i = 0; i < 6; i++) {
+    const char *routes[] = {"/", "/state", "/history", "/change", "/wifi", "/wifi",
+                            "/favicon.svg", "/favicon.ico"};
+    for (int i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
         httpd_uri_t u = {.uri = routes[i], .method = i == 3 || i == 5 ? HTTP_POST : HTTP_GET, .handler = web};
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &u));
     }

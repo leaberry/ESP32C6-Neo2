@@ -101,6 +101,10 @@ class Practice:
         if op in ("pml", "gpll", "grtw"):
             # A parent assigns one level. The NEO has no queued level to open.
             return msg.response(b'<SRP><MRT><RES a="alw" lvl=""/></MRT></SRP>')
+        if op == "gdp":
+            return msg.response(b'<SRP><MRT><RES a="alw" dop="N"/></MRT></SRP>')
+        if op == "st":
+            return msg.response(b'<SRP><MRT op="st"><RES a="alw"/></MRT></SRP>')
         if op == "ptd":
             self.session, self.level, goal = results.begin(self.folder, self.student, self.device)
             name = ("Addition", "Subtraction", "Multiplication", "Division")[(self.level - 1) // 2]

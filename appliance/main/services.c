@@ -21,6 +21,7 @@ typedef struct {
     bool started, offered, submitted;
     uint32_t last_file;
     int file_ri;
+    char route[36];
 } client_t;
 
 static client_t clients[16];
@@ -264,6 +265,10 @@ static int math_request(int slot, client_t *c, const char *xml, const char *op)
         return 401;
     else if (EQ(op, "pml") || EQ(op, "gpll") || EQ(op, "grtw"))
         strcpy(body, MF("lvl=\"\""));
+    else if (EQ(op, "gdp"))
+        strcpy(body, MF("dop=\"N\""));
+    else if (EQ(op, "st"))
+        strcpy(body, "<SRP><MRT op=\"st\"><RES a=\"alw\"/></MRT></SRP>");
     else if (EQ(op, "ptd")) {
         c->level = cfg.students[id - 1].level;
         c->started = false;
@@ -545,8 +550,14 @@ static int process(int slot, client_t *c, const char *route, int hs, int ri, cha
         return login(c, p, false);
     if (strstr(p, "<ART "))
         return reader(slot, c, p, op);
-    if (strstr(p, "<MRT "))
+    if (strstr(p, "<MRT ")) {
+        // Keep operation names and numeric level IDs, never the XML or login.
+        if (strspn(op, "abcdefghijklmnopqrstuvwxyz") == strlen(op))
+            snprintf(c->route, sizeof(c->route), "MF %.11s", op);
+        if (EQ(op, "gsd") || EQ(op, "gdp"))
+            snprintf(c->route, sizeof(c->route), "MF %.3s lid=%d", op, value(p, "lid"));
         return math_request(slot, c, p, op);
+    }
     return 501;
 }
 
@@ -576,8 +587,9 @@ static void dispatch(int slot, client_t *c)
     if (ri < 0 || ri > 65535 || n < 0 || n != c->length - (sep + 4 - msg))
         return;
     body[0] = 0;
+    c->route[0] = 0;
     int code = process(slot, c, route, hs, ri, sep + 4, n);
-    diagnostics(slot, route, code);
+    diagnostics(slot, *c->route ? c->route : route, code);
     if (code >= 400 && code != 1200)
         body[0] = 0;
     int len = snprintf(wire, sizeof(wire), "SDTP/1.0 %d\r\nri:%d\r\ncl:%u\r\n\r\n%s", code, ri,
