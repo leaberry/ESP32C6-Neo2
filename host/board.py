@@ -33,7 +33,7 @@ def request(port, command):
     return line.decode().rstrip("\r\n")
 
 
-def open_board(device):
+def open_board(device, *, diagnostics=False):
     import serial
     port = serial.Serial(None, 115200, timeout=1, write_timeout=3)
     port.dtr = False
@@ -41,11 +41,14 @@ def open_board(device):
     port.port = device
     port.open()
     try:
+        # A diagnostic download shouldn't require loading the classroom.
+        probe = b"\nADDRESS\n" if diagnostics else b"\nSTATE\n"
+        prefixes = (b"setup ", b"home ", b"joining ") if diagnostics else (b'{"site":',)
         for _ in range(12):
             port.reset_input_buffer()
-            port.write(b"\nSTATE\n")
+            port.write(probe)
             data = read_line(port, 100000)
-            if data.startswith(b'{"site":') and data.endswith(b"\n"):
+            if data.startswith(prefixes) and data.endswith(b"\n"):
                 port.timeout = 8
                 return port
             time.sleep(.3)
@@ -67,6 +70,18 @@ def read_row(port, state, index):
         if sep and check == f"{zlib.crc32(row.encode()):08x}":
             return row
     raise ValueError(f"USB checksum failed for record {index}. Retry the export.")
+
+
+def read_diagnostics(port):
+    for _ in range(3):
+        try:
+            report, sep, check = request(port, "DIAG").rpartition("#")
+        except (UnicodeDecodeError, TimeoutError):
+            port.reset_input_buffer()
+            continue
+        if report.startswith("NeoLab diagnostics\r") and sep and check == f"{zlib.crc32(report.encode()):08x}":
+            return report.replace("\r", "\n")
+    raise ValueError("No valid diagnostic report. Check the firmware version and USB connection.")
 
 
 def load_documents(port, state):
@@ -105,7 +120,7 @@ def main():
     from serial.tools.list_ports import comports
     cli = argparse.ArgumentParser()
     cli.add_argument("--port")
-    cli.add_argument("action", choices=("access", "status", "pair", "export", "clock", "check",
+    cli.add_argument("action", choices=("access", "status", "pair", "export", "diagnostics", "clock", "check",
                                        "wifi-only", "radio", "web", "native", "address", "setup-ap"))
     cli.add_argument("--peer", type=Path, default=Path("local/peer.txt"))
     cli.add_argument("--out", type=Path)
@@ -115,7 +130,7 @@ def main():
         cli.error("Specify the C6 with --port")
     if args.port and args.port not in ports:
         cli.error("Expected Espressif native USB Serial/JTAG")
-    with open_board(args.port or ports[0]) as port:
+    with open_board(args.port or ports[0], diagnostics=args.action == "diagnostics") as port:
         port.reset_input_buffer()
         if args.action == "access":
             wifi, password = request(port, "ACCESS").split()
@@ -150,11 +165,17 @@ def main():
             print(request(port, "WIFI"))
         elif args.action == "clock":
             print(request(port, 'POST {"op":"clock","time":%d}' % time.time()))
-        elif args.action == "export":
+        elif args.action in ("export", "diagnostics"):
             folder = Path("local/exports")
             folder.mkdir(exist_ok=True, parents=True)
-            path = args.out or folder / time.strftime("neolab-%Y%m%d-%H%M%S.json")
-            export(port,path)
+            if args.action == "diagnostics":
+                report = read_diagnostics(port)
+                path = args.out or folder / time.strftime("neolab-diagnostics-%Y%m%d-%H%M%S.txt")
+                with path.open("x", encoding="utf-8") as out:
+                    out.write(report)
+            else:
+                path = args.out or folder / time.strftime("neolab-%Y%m%d-%H%M%S.json")
+                export(port,path)
             print(path)
 
 

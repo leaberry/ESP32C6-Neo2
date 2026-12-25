@@ -1,4 +1,5 @@
 #include "network.h"
+#include "diagnostics.h"
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_mac.h"
@@ -57,6 +58,7 @@ static void station_event(void *arg, esp_event_base_t base, int32_t event, void 
     if (base == WIFI_EVENT && event == WIFI_EVENT_STA_CONNECTED)
         associated = true;
     if (base == WIFI_EVENT && event == WIFI_EVENT_STA_DISCONNECTED) {
+        diag_log(DIAG_DISCONNECT, data ? ((wifi_event_sta_disconnected_t *)data)->reason : -1, 0, 0);
         if (has_address && mode == NET_HOME)
             ++drops;
         associated = false;
@@ -65,6 +67,7 @@ static void station_event(void *arg, esp_event_base_t base, int32_t event, void 
     if (base == IP_EVENT && event == IP_EVENT_STA_GOT_IP)
         has_address = true;
     if (base == IP_EVENT && event == IP_EVENT_STA_LOST_IP) {
+        diag_log(DIAG_LOST_IP, 0, 0, 0);
         esp_netif_ip_info_t info = {0};
         if (esp_netif_get_ip_info(station, &info) != ESP_OK || !info.ip.addr)
             has_address = false;
@@ -186,6 +189,7 @@ static void setup_ap(const char *reason)
     failure = reason;
     xSemaphoreGive(info_lock);
     mode = NET_SETUP;
+    diag_log(DIAG_SETUP, !!*reason, 0, 0);
 }
 
 static void start_station(void)
@@ -199,6 +203,7 @@ static void start_station(void)
 
 static bool connect_home(const profile_t *p)
 {
+    diag_log(DIAG_JOIN, 0, 0, 0);
     wifi_config_t settings = {0};
     memcpy(settings.sta.ssid, p->name, strlen(p->name));
     memcpy(settings.sta.password, p->key, strlen(p->key));
@@ -238,6 +243,7 @@ static void run_network(void *unused)
             xSemaphoreGive(info_lock);
             sample_signal();
             mode = NET_HOME;
+            diag_log(DIAG_HOME, 0, 0, 0);
         }
         memset(&cmd, 0, sizeof(cmd));
         pending = false;

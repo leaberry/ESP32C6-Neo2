@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include "cJSON.h"
 #include "document.h"
+#include "diagnostics.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -64,6 +65,7 @@ bool wifi_window(void);
 bool web_active(void);
 bool phone_connected(void);
 void radio_report(char *buf, size_t size);
+void storage_report(char *buf, size_t size);
 void radio_test(bool exclusive);
 void native_test(void);
 void set_slots(unsigned neo, unsigned wifi);

@@ -15,7 +15,7 @@
 typedef struct {
     char *data;
     upload_t upload;
-    bool streaming;
+    bool streaming, gap_logged;
     int ri, error;
     uint32_t crc;
     char pending[32];
@@ -509,8 +509,10 @@ static int files(int slot, client_t *c, const char *route, int hs, int ri, size_
 
 static int process(int slot, client_t *c, const char *route, int hs, int ri, char *p, int n)
 {
-    if (c->service == 67 && EQ(route, "/sendfile"))
+    if (c->service == 67 && EQ(route, "/sendfile")) {
+        strcpy(c->route, "KeyWords upload");
         return typing(slot, (uint8_t *)p, n);
+    }
     if (memchr(p, 0, n))
         return 400;
     if (c->service == 1 && (EQ(route, "/asdev") || EQ(route, "/setua")))
@@ -526,10 +528,15 @@ static int process(int slot, client_t *c, const char *route, int hs, int ri, cha
     char op[12];
     if (strncmp(p, "<SRQ ", 5) || !attr(p, "op", op, sizeof(op)) || strstr(p, "<!"))
         return 400;
-    if (EQ(op, "lg") && strstr(p, "<OLM "))
+    if (EQ(op, "lg") && strstr(p, "<OLM ")) {
+        strcpy(c->route, "login");
         return login(c, p, false);
-    if (strstr(p, "<ART "))
+    }
+    if (strstr(p, "<ART ")) {
+        if (strspn(op, "abcdefghijklmnopqrstuvwxyz") == strlen(op))
+            snprintf(c->route, sizeof(c->route), "AR %.11s", op);
         return reader(slot, c, p, op);
+    }
     if (strstr(p, "<MRT ")) {
         // Keep operation names and numeric level IDs, never the XML or login.
         if (strspn(op, "abcdefghijklmnopqrstuvwxyz") == strlen(op))
@@ -558,28 +565,36 @@ static void dispatch(int slot, client_t *c)
     char *msg = c->data;
     char *sep = strstr(msg, "\r\n\r\n");
     if (!sep || sep - msg > 1024 || strncmp(msg, "SDTP/1.0 /", 10))
-        return;
+        goto invalid;
     *sep = 0;
     char route[42] = {0};
     if (sscanf(msg + 9, "%41[/a-zA-Z0-9_-]", route) != 1)
-        return;
+        goto invalid;
     int ri = header(msg, "\r\nri:"), hs = header(msg, "\r\nhs:"), n = header(msg, "\r\ncl:");
     if (ri < 0 || ri > 65535 || n < 0 || n != c->length - (sep + 4 - msg))
-        return;
+        goto invalid;
     body[0] = 0;
     c->route[0] = 0;
     int code = process(slot, c, route, hs, ri, sep + 4, n);
     if (!code) {
         // reply_document has already queued the first packet.
+        diag_request(slot, route, 1200);
         return;
     }
     diagnostics(slot, *c->route ? c->route : route, code);
+    char *level = strstr(c->route, " lid=");
+    if (level)
+        *level = 0;
+    diag_request(slot, *c->route ? c->route : route, code);
     if (code >= 400 && code != 1200)
         body[0] = 0;
     int len = snprintf(wire, sizeof(wire), "SDTP/1.0 %d\r\nri:%d\r\ncl:%u\r\n\r\n%s", code, ri,
                        (unsigned)strlen(body), body);
     if (len > 0 && len <= MAX_REPLY)
         reply_data(slot, c->service, c->transfer, wire, len);
+    return;
+invalid:
+    diag_log(DIAG_BAD_REQUEST, slot + 1, c->service, 0);
 }
 
 
@@ -596,13 +611,16 @@ static void drop_request(int slot)
     c->length = 0;
     c->error = 0;
     c->streaming = false;
+    c->gap_logged = false;
 }
 
 void expire_uploads(int64_t now)
 {
     for (int i = 0; i < 16; i++)
-        if (clients[i].length && now - clients[i].updated > 15000000)
+        if (clients[i].length && now - clients[i].updated > 15000000) {
+            diag_log(DIAG_RX_TIMEOUT, i + 1, clients[i].service, clients[i].length);
             drop_request(i);
+        }
 }
 
 static void upload_part(int slot, client_t *c, const uint8_t *bytes, size_t n, bool final)
@@ -631,10 +649,12 @@ static void upload_part(int slot, client_t *c, const uint8_t *bytes, size_t n, b
             c->offered = false;
             c->file_ri = c->ri;
             c->last_file = c->crc;
+            diag_log(DIAG_SAVED, slot + 1, c->upload.count, 0);
             code = 200;
         }
     }
     diagnostics(slot, "/sendfile", code);
+    diag_request(slot, "/sendfile", code);
     int len = snprintf(wire, sizeof(wire), "SDTP/1.0 %d\r\nri:%d\r\ncl:0\r\n\r\n", code, c->ri);
     reply_data(slot, c->service, c->transfer, wire, len);
     drop_request(slot);
@@ -655,6 +675,7 @@ static bool start_upload(int slot, client_t *c, bool final)
     if (ri < 0 || ri > 65535 || n <= 0)
         return false;
     c->streaming = true;
+    diag_log(DIAG_UPLOAD, slot + 1, n, 0);
     c->upload.expected = n;
     c->ri = ri;
     c->crc = 0;
@@ -692,27 +713,41 @@ void receive_data(int slot, const uint8_t *data, size_t n)
     if (sum != data[3] ||
         (data[1] != 70 && (pos % CHUNK || (!(data[2] & 1) && bytes != CHUNK))) ||
         pos + bytes > (data[1] == 70 ? MAX_DOCUMENT_WIRE : 16384) ||
-        ((pos == 0) != !!(data[2] & 2)))
+        ((pos == 0) != !!(data[2] & 2))) {
+        diag_log(DIAG_BAD_FRAME, slot + 1, data[1], n);
         return;
+    }
     int64_t now = esp_timer_get_time();
     if (!pos) {
         drop_request(slot);
         c->transfer = data[4];
         c->service = data[1];
     }
-    if (c->transfer != data[4] || c->service != data[1] || pos != c->length)
+    if (c->transfer != data[4] || c->service != data[1])
         return;
+    if (pos != c->length) {
+        if (pos > c->length && !c->gap_logged) {
+            diag_log(DIAG_GAP, slot + 1, c->length, pos);
+            c->gap_logged = true;
+        }
+        return;
+    }
+    c->gap_logged = false;
     if (c->streaming) {
         c->length += bytes;
         c->updated = now;
         upload_part(slot, c, data + 8, bytes, data[2] & 1);
         return;
     }
-    if (pos + bytes > 16384 || esp_get_free_heap_size() < 32768 + bytes)
+    if (pos + bytes > 16384) {
+        diag_log(DIAG_BAD_FRAME, slot + 1, data[1], n);
         return;
-    char *buf = realloc(c->data, pos + bytes + 1);
-    if (!buf)
+    }
+    char *buf = esp_get_free_heap_size() < 32768 + bytes ? NULL : realloc(c->data, pos + bytes + 1);
+    if (!buf) {
+        diag_log(DIAG_LOW_MEMORY, slot + 1, pos + bytes + 1, 0);
         return;
+    }
     c->data = buf;
     c->updated = now;
     memcpy(buf + pos, data + 8, bytes);

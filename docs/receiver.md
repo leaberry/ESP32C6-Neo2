@@ -140,6 +140,30 @@ reserve one on your router. The private access point closes in home mode.
 
 ## Troubleshooting
 
+### Download diagnostics
+
+Reproduce the problem, then open **Receiver → Download diagnostics** before
+restarting or updating the receiver. NeoLab keeps the last 128 events in RAM.
+New events replace the oldest ones. Restarting clears the log.
+
+If Wi-Fi is down and the receiver is already connected over USB, run
+`python -m host.board diagnostics --port COM3`. The tool saves the report in
+`local/exports/`. Use `--out report.txt` to choose a new file. Keep the board
+powered while you connect it, or you'll lose the events you want to capture.
+
+The text report lists the firmware build, reset reason, free memory, storage
+usage, Wi-Fi signal, radio counters and recent requests. Times are seconds
+since boot. NEO numbers match the device slots on the Receiver tab. An SDTP
+status of 1200 is a successful file download response.
+
+Review the file before sharing it. It includes activity times, transfer sizes
+and status codes. It omits names, passwords, PINs, network addresses, document
+text and answers. Nothing is sent automatically. When reporting a problem,
+include the applet, the steps you took and the message on the NEO. Keep your
+classroom export private.
+
+### Check connections
+
 Existing USB-host users can copy their enrolled roster over USB with
 `python -m host.board pair --port COM3 --peer local/peer.txt`. This appends
 new addresses in order and skips known devices. The PC's earlier databases

@@ -104,6 +104,16 @@ async function reload(){
   note('Reconnect to NeoLab Wi-Fi and refresh. '+e.message)
  }
 }
+async function downloadDiagnostics(button){
+ button.disabled=true
+ try{
+  const res=await fetch('/diagnostics',{headers:{'X-NeoLab':'1'},cache:'no-store',signal:AbortSignal.timeout(15000)})
+  const report=await res.text()
+  if(!res.ok||!report.startsWith('NeoLab diagnostics\n'))throw Error()
+  save('NeoLab-diagnostics-'+new Date().toISOString().slice(0,19).replaceAll(':','-')+'Z.txt',report,'text/plain;charset=utf-8')
+ }catch{note('Could not download diagnostics. Try again before restarting the receiver.')}
+ finally{button.disabled=false}
+}
 function save(name,text,type='text/plain'){
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
 }
@@ -365,7 +375,10 @@ function render(){
  card('<h2>Classroom records</h2><p>'+esc(site.filesystem)+' · '+(site.last-(site.removed||0))+' records<br>'+(site.capacity?fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+fmt(site.reserve)+' reserved for writes':'Storage unavailable')+'</p><small>Exports omit passwords, PINs and device addresses.</small>')])+
  (site.pairing?'<div class="summary">Pairing is open. On one NEO, search for networks and select '+esc(site.network)+'. Refresh to check enrollment.</div>':'')+
  table(['Device','Name','Last contact',''],site.devices.map(d=>['NEO '+d.slot,esc(d.name||'—'),d.age<0?'No activity':d.age+'s ago',button('Rename','device',d.slot)]))+
- '<p style="margin-top:16px">Last request · '+esc(site.status||'None since startup')+'</p>'
+ '<p style="margin-top:16px">Last request · '+esc(site.status||'None since startup')+'</p>'+
+ '<section class="card" style="margin-top:20px"><div class="row"><h2>Diagnostics</h2>'+button('Download diagnostics','diagnostics')+'</div>'+
+ '<p>Reproduce the problem, then download the report before restarting. The receiver keeps the last 128 events in RAM.</p>'+
+ '<small>The text file includes connection and transfer details. It leaves out names, passwords, PINs, addresses and file contents.</small></section>'
  if(site.wifi_mode==='setup'&&(tab===0||tab===5)){
   html='<div class="summary row"><span><b>Wi-Fi setup</b><br>Join your home network or keep using this private access point.</span>'+button('Set up Wi-Fi','wifi',0,'')+'</div>'+html
  }
@@ -590,6 +603,7 @@ document.addEventListener('click',e=>{
  if(op==='zip')save('NeoLab-inbox-'+new Date().toISOString().slice(0,10)+'.zip',inboxZip(byType('inbox')),'application/zip')
  if(op==='empty')emptyInbox()
  if(op==='update')updateFirmware()
+ if(op==='diagnostics')downloadDiagnostics(b)
  if(op==='device')form(op,id,'Rename NEO '+id,field('name','Device name',site.devices.find(d=>d.slot===id).name,'maxlength="24"')+'<small>Use a short nickname for inbox filenames. Leave blank to use NEO '+id+'.</small>')
  if(op==='admin'){
   const attrs='type="password" required minlength="4" maxlength="63" '

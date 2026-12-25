@@ -28,10 +28,13 @@ ROWS = [dict(id=1, type="inbox", text="A\rB\x81", slot=1),
 FIXTURE = r"""
 const changes=[],downloads=[],calls=[]
 let failPiece=false
+let failDiagnostics=false
+const diagnosticText='NeoLab diagnostics\n1.020  NEO 1 /sendfile SDTP 200\n'
 const longText="abc{}\\ \r".repeat(12800)
 window.fetch=async(url,opts)=>{
  calls.push(url)
  if(opts.headers['X-NeoLab']!=='1')throw Error('Missing request header')
+ if(url==='/diagnostics')return {ok:!failDiagnostics,text:async()=>failDiagnostics?'Unavailable':diagnosticText}
  if(url==='/document?id=3&rev=77')return {ok:true,text:async()=>longText}
  if(url==='/wifi'&&!opts.body)return {ok:true,json:async()=>({
   hostname:'NeoLab-test',networks:['Wi-Fi & Co','"><img src=x>'],default_admin:initial.default_admin,saved:true,error:''
@@ -296,6 +299,18 @@ async function exercise(){
  initial.wifi_mode='home'
  choose('tab',5)
  await tick()
+ const before=downloads.length
+ failDiagnostics=true
+ choose('diagnostics')
+ await tick()
+ equal($('notice').textContent.includes('Could not download diagnostics'),true)
+ equal(downloads.length,before)
+ failDiagnostics=false
+ choose('diagnostics')
+ await tick()
+ equal(downloads.length,before+1)
+ equal(await downloads.at(-1).text(),diagnosticText)
+ equal(downloads.at(-1).type,'text/plain;charset=utf-8')
  choose('admin')
  $('f-current').value='new test secret'
  $('f-password').value=$('f-confirm').value='second test secret'

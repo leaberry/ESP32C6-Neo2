@@ -12,6 +12,7 @@
 #include "nvs_flash.h"
 #ifdef NEOLAB_STANDALONE
 #include "site.h"
+#include "esp_system.h"
 #include "network.h"
 #include "update.h"
 #include "esp_coexist.h"
@@ -326,6 +327,7 @@ bool reply_document(int slot, int id, int ri, uint8_t transfer)
         return false;
     }
     link->expires = esp_timer_get_time() + 15000000;
+    diag_log(DIAG_DOWNLOAD, slot + 1, doc.length, d->total);
     return true;
 }
 
@@ -399,6 +401,7 @@ static bool handle_packet(const packet_t *p)
         cancel_reply(link);
 #ifdef NEOLAB_STANDALONE
         ++associations;
+        diag_log(DIAG_ASSOCIATE, link - links + 1, p->rssi, 0);
         reset_client(link - links);
 #endif
         ESP_ERROR_CHECK(esp_ieee802154_add_pending_addr(link->addr, false));
@@ -593,6 +596,7 @@ void app_main(void)
     }
 #ifdef NEOLAB_STANDALONE
     site_init();
+    diag_log(DIAG_BOOT, esp_reset_reason(), cfg.count, 0);
     ESP_ERROR_CHECK(esp_coex_wifi_i154_enable());
     portal_start();
 #endif
@@ -655,6 +659,9 @@ void app_main(void)
                 link->pending_until = 0;
             }
             if (link->expires && now >= link->expires) {
+#ifdef NEOLAB_STANDALONE
+                diag_log(DIAG_TX_TIMEOUT, i + 1, uxQueueMessagesWaiting(link->downlink), link->retries);
+#endif
                 cancel_reply(link);
             }
         }
@@ -674,8 +681,11 @@ void app_main(void)
                     link->retries = 0;
 #ifdef NEOLAB_STANDALONE
                     if (link->download && !queue_document(link)) {
-                        if (link->download->pos < link->download->total)
+                        if (link->download->pos < link->download->total) {
+                            diag_log(DIAG_READ_FAILED, link - links + 1, link->download->pos, 0);
                             diagnostics(link - links, "document read", 503);
+                        } else
+                            diag_log(DIAG_DELIVERED, link - links + 1, link->download->total, 0);
                     }
 #endif
                     if (!uxQueueMessagesWaiting(link->downlink)) {
@@ -684,6 +694,9 @@ void app_main(void)
                         link->expires = now + 15000000;
                     }
                 } else if (++link->retries >= 4) {
+#ifdef NEOLAB_STANDALONE
+                    diag_log(DIAG_TX_FAILED, tx[6], link->retries, result);
+#endif
                     cancel_reply(link);
                 }
             }

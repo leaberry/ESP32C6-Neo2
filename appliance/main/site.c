@@ -33,6 +33,12 @@ static bool measure_records(void)
     return usage_valid;
 }
 
+void storage_report(char *buf, size_t size)
+{
+    bool valid = measure_records();
+    snprintf(buf, size, "Paired NEOs=%u\nLittleFS measured=%d used=%u volume=%u reserve=%u bytes",
+             (unsigned)cfg.count, valid, (unsigned)used_bytes, (unsigned)volume_bytes, RECORD_RESERVE);
+}
 
 // The tag can't occur in a v1 printable document. A new generation becomes
 // visible only after its bytes are closed and its NVS reference is committed.
@@ -257,7 +263,9 @@ bool enroll(const uint8_t *address)
     enroll_until = 0;
     roster_t roster = {.count = cfg.count};
     memcpy(roster.peers, cfg.peers, sizeof(cfg.peers));
-    if (put("peers", &roster, sizeof(roster)))
+    bool saved = put("peers", &roster, sizeof(roster));
+    diag_log(DIAG_PAIR, cfg.count, saved, 0);
+    if (saved)
         return true;
     cfg.count--;
     return false;
@@ -425,6 +433,8 @@ static bool store_record(cJSON *row, int slot, const char *type, int student,
         ok = fclose(stream) == 0 && ok && rename(pending, path) == 0;
     } else
         ok = save_row(path, json);
+    if (!ok)
+        diag_log(DIAG_STORAGE, slot + 1, 0, 0);
     free(json);
     if (ok) {
         last_record = id;
@@ -791,7 +801,7 @@ static const char *delete_inbox(int id)
     return NULL;
 }
 
-const char *change(cJSON *cmd)
+static const char *apply_change(cJSON *cmd)
 {
     if (!cJSON_IsObject(cmd))
         return "Expected JSON";
@@ -859,5 +869,12 @@ const char *change(cJSON *cmd)
     else if (cfg.poll != prev->poll)
         memset(votes, 0, sizeof(votes));
     free(prev);
+    return err;
+}
+
+const char *change(cJSON *cmd)
+{
+    const char *err = apply_change(cmd);
+    diag_change(str(cmd, "op"), err != NULL);
     return err;
 }

@@ -55,6 +55,7 @@ Both screenshots show the dashboard served by the C6 with sample classroom data.
 ## Guides and credits
 
 - [Wi-Fi, updates, migration and troubleshooting](docs/receiver.md)
+- [Download diagnostics before restarting the receiver](docs/receiver.md#download-diagnostics)
 - [Classroom activities, reading quizzes and exports](docs/classroom.md)
 - [Dependencies, builds, tests and releases](docs/build.md)
 - [Reverse engineering credits and source links](docs/evidence.md) · [Protocol notes](docs/protocol.md)

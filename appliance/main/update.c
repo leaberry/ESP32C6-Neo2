@@ -1,5 +1,6 @@
 #include "update.h"
 #include "admin.h"
+#include "diagnostics.h"
 #include "esp_app_desc.h"
 #include "esp_app_format.h"
 #include "esp_image_format.h"
@@ -88,44 +89,54 @@ static bool compatible(const uint8_t *prefix)
            memcmp(app.app_elf_sha256, esp_app_get_description()->app_elf_sha256, 32);
 }
 
+static esp_err_t update_error(httpd_req_t *req, httpd_err_code_t error, const char *message)
+{
+    int code = error == HTTPD_400_BAD_REQUEST ? 400 : error == HTTPD_403_FORBIDDEN ? 403 : 500;
+    diag_log(DIAG_UPDATE, code, 0, 0);
+    return httpd_resp_send_err(req, error, message);
+}
+
 esp_err_t firmware_upload(httpd_req_t *req)
 {
     static bool restarting;
     if (restarting)
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Already restarting.");
+        return update_error(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Already restarting.");
     const esp_partition_t *next = target();
     char auth[100];
     if (!next || admin_default() ||
         httpd_req_get_hdr_value_str(req, "X-NeoLab-Admin", auth, sizeof(auth)) != ESP_OK ||
         !admin_authorized(auth))
-        return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Check the dashboard password. Change the default first.");
+        return update_error(req, HTTPD_403_FORBIDDEN, "Check the dashboard password. Change the default first.");
     size_t remaining = req->content_len;
     if (remaining < 4096 || remaining > next->size)
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Choose the 8 MB NeoLab application .bin.");
+        return update_error(req, HTTPD_400_BAD_REQUEST, "Choose the 8 MB NeoLab application .bin.");
 
     uint8_t block[1536];
     size_t filled = 0;
     while (filled < 288) {
         int got = httpd_req_recv(req, (char *)block + filled, sizeof(block) - filled);
-        if (got <= 0)
+        if (got <= 0) {
+            diag_log(DIAG_UPDATE_INTERRUPTED, remaining - filled, got, 0);
             return ESP_FAIL;
+        }
         filled += got;
     }
     if (!compatible(block))
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Incompatible image or already installed.");
+        return update_error(req, HTTPD_400_BAD_REQUEST, "Incompatible image or already installed.");
     esp_ota_handle_t handle;
     if (esp_ota_begin(next, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK)
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Update slot unavailable.");
+        return update_error(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Update slot unavailable.");
     for (;;) {
         if (esp_ota_write(handle, block, filled) != ESP_OK) {
             esp_ota_abort(handle);
-            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Flash write failed.");
+            return update_error(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Flash write failed.");
         }
         remaining -= filled;
         if (!remaining)
             break;
         int got = httpd_req_recv(req, (char *)block, remaining < sizeof(block) ? remaining : sizeof(block));
         if (got <= 0) {
+            diag_log(DIAG_UPDATE_INTERRUPTED, remaining, got, 0);
             esp_ota_abort(handle);
             return ESP_FAIL;
         }
@@ -136,16 +147,17 @@ esp_err_t firmware_upload(httpd_req_t *req)
     if (esp_ota_end(handle) != ESP_OK ||
         esp_image_verify(ESP_IMAGE_VERIFY, &pos, &metadata) != ESP_OK ||
         metadata.image_len != req->content_len)
-        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Image verification failed.");
+        return update_error(req, HTTPD_400_BAD_REQUEST, "Image verification failed.");
     esp_timer_handle_t timer;
     const esp_timer_create_args_t options = {.callback = restart, .name = "ota"};
     if (esp_timer_create(&options, &timer) != ESP_OK)
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Restart unavailable.");
+        return update_error(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Restart unavailable.");
     if (esp_ota_set_boot_partition(next) != ESP_OK) {
         esp_timer_delete(timer);
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Cannot select update.");
+        return update_error(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Cannot select update.");
     }
     restarting = true;
+    diag_log(DIAG_UPDATE, 200, 0, 0);
     ESP_ERROR_CHECK(esp_timer_start_once(timer, 1500000));
     return httpd_resp_sendstr(req, "{}");
 }

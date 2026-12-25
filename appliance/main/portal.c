@@ -7,6 +7,10 @@
 #include "esp_mac.h"
 #include "esp_crc.h"
 #include "esp_timer.h"
+#include "esp_system.h"
+#include "esp_ota_ops.h"
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "driver/usb_serial_jtag.h"
 #include "lwip/sockets.h"
 #include "lwip/raw.h"
@@ -107,11 +111,61 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t event, void *da
         probes++;
     else if (event == WIFI_EVENT_AP_STACONNECTED) {
         joins++;
+        diag_log(DIAG_AP_JOIN, 0, 0, 0);
         last_join = xTaskGetTickCount();
     } else if (event == WIFI_EVENT_AP_STADISCONNECTED) {
         disconnects++;
         last_reason = ((wifi_event_ap_stadisconnected_t *)data)->reason;
+        diag_log(DIAG_AP_LEAVE, last_reason, 0, 0);
     }
+}
+
+// Keep this separate from the classroom export. Only include counters and
+// build metadata, even when the dashboard has access to private settings.
+static char *diagnostic_report(void)
+{
+    unsigned heap = esp_get_free_heap_size(), minimum = esp_get_minimum_free_heap_size();
+    unsigned largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    diag_history_t *copy = malloc(sizeof(*copy));
+    if (!copy)
+        return NULL;
+    char radio[320], storage[128], signal[64] = "", hash[13];
+    site_lock();
+    unsigned views = page_views, ms = load_ms;
+    radio_report(radio, sizeof(radio));
+    storage_report(storage, sizeof(storage));
+    diag_snapshot(copy);
+    site_unlock();
+
+    size_t count = copy->total < DIAG_LINES ? copy->total : DIAG_LINES;
+    size_t capacity = 1400 + count * DIAG_LINE_SIZE;
+    char *out = malloc(capacity);
+    if (!out) {
+        free(copy);
+        return NULL;
+    }
+    const esp_app_desc_t *app = esp_app_get_description();
+    esp_app_get_elf_sha256(hash, sizeof(hash));
+    wifi_ap_record_t ap;
+    if (network_mode() == NET_HOME && esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+        snprintf(signal, sizeof(signal), " channel=%d RSSI=%d dBm", ap.primary, ap.rssi);
+    int n = snprintf(out, capacity,
+        "NeoLab diagnostics\nESP32-C6 build=%s id=%s ESP-IDF=%s slot=%s\n"
+        "Uptime=%lld seconds reset_reason=%d\nHeap free=%u minimum=%u largest_block=%u bytes\n"
+        "%s\nWi-Fi mode=%s%s\nSetup AP joins=%u leases=%u disconnects=%u\n"
+        "Web HTTP attempts=%u HTTPS attempts=%u opens=%u requests=%u pages=%u last_load_ms=%u\n"
+        "NEO radio channel=20 %s\n\n",
+        app->version, hash, app->idf_ver, esp_ota_get_running_partition()->label,
+        (long long)(esp_timer_get_time() / 1000000), (int)esp_reset_reason(), heap, minimum, largest,
+        storage, network_label(), signal, atomic_load(&joins), atomic_load(&leases), atomic_load(&disconnects),
+        atomic_load(&http_attempts), atomic_load(&https_attempts), atomic_load(&http_opens),
+        atomic_load(&http_requests), views, ms, radio);
+    if (n < 0 || (size_t)n >= capacity || !diag_format(copy, out + n, capacity - n)) {
+        free(out);
+        out = NULL;
+    }
+    free(copy);
+    return out;
 }
 
 static char *snapshot(uint32_t *last)
@@ -184,8 +238,10 @@ static esp_err_t web(httpd_req_t *req)
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
     if (mode == NET_HOME) {
         char supplied[100];
-        if (httpd_req_get_hdr_value_str(req, "Authorization", supplied, sizeof(supplied)) != ESP_OK ||
-            !admin_authorized(supplied)) {
+        bool provided = httpd_req_get_hdr_value_str(req, "Authorization", supplied, sizeof(supplied)) == ESP_OK;
+        if (!provided || !admin_authorized(supplied)) {
+            if (provided)
+                diag_log(DIAG_DASHBOARD, 401, 0, 0);
             httpd_resp_set_status(req, "401 Unauthorized");
             httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"NeoLab\"");
             return httpd_resp_sendstr(req, "Sign in as admin using the dashboard password.");
@@ -196,11 +252,23 @@ static esp_err_t web(httpd_req_t *req)
         site_lock();
         page_views++;
         site_unlock();
-        return dashboard(req);
+        esp_err_t result = dashboard(req);
+        diag_log(DIAG_DASHBOARD, result == ESP_OK ? 200 : 500, 0, 0);
+        return result;
     }
     char header[16];
     if (httpd_req_get_hdr_value_str(req, "X-NeoLab", header, sizeof(header)) || strcmp(header, "1"))
         return httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Use the dashboard");
+    if (!strcmp(req->uri, "/diagnostics")) {
+        char *report = diagnostic_report();
+        if (!report)
+            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Diagnostics unavailable");
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
+        httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=NeoLab-diagnostics.txt");
+        esp_err_t result = httpd_resp_sendstr(req, report);
+        free(report);
+        return result;
+    }
     httpd_resp_set_type(req, "application/json");
 #ifdef CONFIG_ESPTOOLPY_FLASHSIZE_8MB
     if (!strcmp(req->uri, "/update"))
@@ -234,6 +302,7 @@ static esp_err_t web(httpd_req_t *req)
         memset(buf, 0, used);
         if (setup) {
             const char *err = network_configure(cmd);
+            diag_change("wifi", err != NULL);
             cJSON_Delete(cmd);
             if (err)
                 return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err);
@@ -242,6 +311,7 @@ static esp_err_t web(httpd_req_t *req)
         const char *op = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(cmd, "op"));
         if (op && !strcmp(op, "admin")) {
             const char *err = nul_escape ? "Invalid password character." : admin_change(cmd);
+            diag_change("admin", err != NULL);
             cJSON_Delete(cmd);
             if (err)
                 return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, err);
@@ -344,7 +414,7 @@ void portal_start(void)
     tcpip_callback_wait(start_counter, NULL);
     httpd_config_t conf = HTTPD_DEFAULT_CONFIG();
     conf.stack_size = 8192;
-    conf.max_uri_handlers = 10;
+    conf.max_uri_handlers = 11;
     conf.open_fn = web_open;
     conf.recv_wait_timeout = 6;
     conf.send_wait_timeout = 2;
@@ -352,7 +422,7 @@ void portal_start(void)
     httpd_handle_t server = NULL;
     ESP_ERROR_CHECK(httpd_start(&server, &conf));
     const char *routes[] = {"/", "/state", "/history", "/change", "/wifi", "/wifi",
-                            "/favicon.svg", "/favicon.ico", "/document"};
+                            "/favicon.svg", "/favicon.ico", "/document", "/diagnostics"};
     for (int i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
         httpd_uri_t u = {.uri = routes[i], .method = i == 3 || i == 5 ? HTTP_POST : HTTP_GET, .handler = web};
         ESP_ERROR_CHECK(httpd_register_uri_handler(server, &u));
@@ -417,7 +487,21 @@ static bool check_http(void)
 
 static void console(char *line)
 {
-    if (!strcmp(line, "ACCESS")) {
+    if (!strcmp(line, "DIAG")) {
+        char *report = diagnostic_report();
+        if (report) {
+            // USB responses occupy one line. Protect against dropped bytes.
+            for (char *p = report; *p; p++)
+                if (*p == '\n') *p = '\r';
+            uint32_t crc = esp_crc32_le(0, (const uint8_t *)report, strlen(report));
+            char check[10];
+            snprintf(check, sizeof(check), "#%08lx", (unsigned long)crc);
+            send_usb(report);
+            send_usb(check);
+            free(report);
+        } else
+            send_usb("ERROR");
+    } else if (!strcmp(line, "ACCESS")) {
         send_usb(ssid);
         send_usb(" ");
         send_usb(cfg.password);
@@ -437,6 +521,7 @@ static void console(char *line)
     } else if (!strncmp(line, "JOIN ", 5)) {
         cJSON *cmd = cJSON_Parse(line + 5);
         const char *err = network_configure(cmd);
+        diag_change("wifi", err != NULL);
         cJSON_Delete(cmd);
         send_usb(err ? err : "OK");
     } else if (!strcmp(line, "STATE")) {
