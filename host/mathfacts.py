@@ -25,7 +25,7 @@ def deck(level):
         items.append(f'<Q i="{i}" op1="{a}" op="{"+-x/"[kind]}" op2="{b}" ans="{result}" '
                      f'ck="{key}" d1="{choices[0]}" d2="{choices[1]}" d3="{choices[2]}" '
                      'con="0" if="1" it="3"/>')
-    return (f'<SRP><MRT><RES a="alw" lid="{level}" ti="20"><ITEMS ti="20">' +
+    return ('<SRP><MRT><RES a="alw" lid="1" ti="20"><ITEMS ti="20">' +
             ''.join(items) + '</ITEMS></RES></MRT></SRP>').encode()
 
 
@@ -109,12 +109,12 @@ class Practice:
             self.session, self.level, goal = results.begin(self.folder, self.student, self.device)
             name = ("Addition", "Subtraction", "Multiplication", "Division")[(self.level - 1) // 2]
             xml = (f'<SRP><MRT><RES a="alw" sess="{self.session}" ftu="N" sw="1" dop="N" '
-                   f'try="1" cg="{goal}" lid="{self.level}" lc="{self.level}" ld="{name}" ls="1" w="P" nc="0" '
+                   f'try="1" cg="{goal}" lid="1" lc="{self.level}" ld="{name}" ls="1" w="P" nc="0" '
                    'ng="20" sec="90" sg="90" mas="N" pp="N" mpp="N" pf="1" ai="1" '
                    'sto="90" ito="60" top="0" k1="1" k2="2" k3="3" tg="1" '
                    'tg1="90" tg2="80" tg3="70" tg4="60" tg5="50"/></MRT></SRP>')
             return msg.response(xml.encode())
-        if op == "gsd" and self.session and params.get("lid") == str(self.level):
+        if op == "gsd" and self.session and params.get("lid") == "1":
             log(work=params.get("w", "")[:1])
             return msg.response(deck(self.level))
         log(unsupported=op)

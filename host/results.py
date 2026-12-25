@@ -91,7 +91,7 @@ def save(folder, device, payload):
         p.pop(1)  # The second message echoes wh before the timestamp.
     with connect(folder) as db:
         row = db.execute("SELECT * FROM sessions WHERE id=? AND device=?", (p[2], device)).fetchone()
-        if not row or p[3:7] != [row["student"], "1", row["student"], str(row["level"])]:
+        if not row or p[3:7] != [row["student"], "1", row["student"], "1"]:
             raise ValueError("unknown session or student")
         if p[0] == "Y":
             if p[-1] not in ("P", "T"):

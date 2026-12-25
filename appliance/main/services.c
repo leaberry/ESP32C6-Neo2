@@ -127,7 +127,7 @@ static int deck(int level)
             pairs[count++] = a * 16 + b;
         }
     int used = snprintf(body, sizeof(body),
-        "<SRP><MRT><RES a=\"alw\" lid=\"%d\" ti=\"%d\"><ITEMS ti=\"%d\">", level, CARDS, CARDS);
+        "<SRP><MRT><RES a=\"alw\" lid=\"1\" ti=\"%d\"><ITEMS ti=\"%d\">", CARDS, CARDS);
     for (int i = 0; i < CARDS; ++i) {
         int j = esp_random() % count;
         int a = pairs[j] / 16, b = pairs[j] % 16;
@@ -182,7 +182,7 @@ static int math_save(int slot, client_t *c, const char *xml)
         return 400;
     int off = !start;
     if (!*c->token || !EQ(v[2 + off], c->token) || number(v[3 + off]) != c->student ||
-        !EQ(v[4 + off], "1") || number(v[5 + off]) != c->student || number(v[6 + off]) != c->level ||
+        !EQ(v[4 + off], "1") || number(v[5 + off]) != c->student || !EQ(v[6 + off], "1") ||
         !(EQ(v[n - 1], "P") || EQ(v[n - 1], "T")))
         return 401;
     if (start) {
@@ -270,19 +270,21 @@ static int math_request(int slot, client_t *c, const char *xml, const char *op)
     else if (EQ(op, "st"))
         strcpy(body, "<SRP><MRT op=\"st\"><RES a=\"alw\"/></MRT></SRP>");
     else if (EQ(op, "ptd")) {
+        // The applet requests lid 1 for the single current lesson. Freeze
+        // the chosen assignment for this session and use it for reporting.
         c->level = cfg.students[id - 1].level;
         c->started = false;
         c->submitted = false;
         snprintf(c->token, sizeof(c->token), "%08lx%08lx", (unsigned long)esp_random(),
                  (unsigned long)esp_random());
         snprintf(body, sizeof(body),
-                 MF("sess=\"%s\" ftu=\"N\" sw=\"1\" dop=\"N\" try=\"1\" cg=\"%d\" lid=\"%d\" lc=\"%d\" "
+                 MF("sess=\"%s\" ftu=\"N\" sw=\"1\" dop=\"N\" try=\"1\" cg=\"%d\" lid=\"1\" lc=\"%d\" "
                     "ld=\"%s\" ls=\"1\" w=\"P\" nc=\"0\" ng=\"20\" sec=\"90\" sg=\"90\" mas=\"N\" "
                     "pp=\"N\" mpp=\"N\" pf=\"1\" ai=\"1\" "
                     "sto=\"90\" ito=\"60\" top=\"0\" k1=\"1\" k2=\"2\" k3=\"3\" tg=\"1\" tg1=\"90\" "
                     "tg2=\"80\" tg3=\"70\" tg4=\"60\" tg5=\"50\""),
-                 c->token, LIMIT_MS / 1000, c->level, c->level, operation(c->level));
-    } else if (EQ(op, "gsd") && *c->token && value(xml, "lid") == c->level) {
+                 c->token, LIMIT_MS / 1000, c->level, operation(c->level));
+    } else if (EQ(op, "gsd") && *c->token && value(xml, "lid") == 1) {
         return deck(c->level);
     } else
         return 501;

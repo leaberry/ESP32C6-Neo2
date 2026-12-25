@@ -141,6 +141,12 @@ Home with synthetic students test1 through test3. There is no upstream server.
 | gsd v3 | uid, cid, sid, lid, w and lv. The applet asks for work P during practice. Code at 0x47f6 reads ti and 0x4846 selects Q children of ITEMS. Code at 0x5530 checks the one-based index. NeoLab generates the arithmetic. |
 | ssd v3 | sd and lv. At 0xbc6e the applet chooses between the 20-field Y form and the 21-field N form. The parser at 0x49ea reads wh. |
 
+The installed applet requested lid 1 on the current-level path even when
+the parent selected assignment 8. Use lid 1 throughout the exchange. The
+receiver snapshots the assignment at ptd and uses it for the question
+generator and score record. The numeric assignment selects the operation
+and range independently of the current lesson ID.
+
 The applet sends Y at the start. The first field is index zero. Fields
 2 through 6 hold session, student, class, user and level. Field 7 is the
 constant 4 from 0x47b4. The N form inserts the wh string at index 1,

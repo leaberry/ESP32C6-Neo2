@@ -10,6 +10,7 @@ from host.saturn import Message
 
 
 def check_deck(test, level, xml):
+    test.assertEqual(xml.find("./MRT/RES").get("lid"), "1")
     qs = xml.findall("./MRT/RES/ITEMS/Q")
     test.assertEqual(len(qs), 20)
     test.assertLessEqual(len(ET.tostring(xml)) + 50, 3008)
@@ -55,7 +56,8 @@ class MathTest(unittest.TestCase):
             call('<SRQ aid="RP"><OLM op="lg"><PRM u="test1" p1="1234"/></OLM></SRQ>')
             profile = call('<SRQ aid="MF"><MRT op="ptd"><PRM uid="1" cid="1" sid="1"/></MRT></SRQ>')
             self.assertEqual(profile.find("./MRT/RES").get("cg"), "90")
-            xml = call(f'<SRQ aid="MF"><MRT op="gsd"><PRM uid="1" cid="1" sid="1" lid="{level}" w="P"/></MRT></SRQ>')
+            self.assertEqual(profile.find("./MRT/RES").get("lid"), "1")
+            xml = call('<SRQ aid="MF"><MRT op="gsd"><PRM uid="1" cid="1" sid="1" lid="1" w="P"/></MRT></SRQ>')
             check_deck(self, level, xml)
 
     @unittest.skipUnless(os.getenv("NEOLAB_TEST_PORT"), "Optional standalone C6 check")
