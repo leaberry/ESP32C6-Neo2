@@ -189,6 +189,13 @@ static link_t * from_peer(const packet_t *p, size_t *body)
 // Leave room for Wi-Fi to receive phone requests between NEO exchanges.
 // Once a NEO starts talking, keep listening through its burst of fragments.
 static int64_t listen_until, boost_until, exclusive_until;
+static unsigned neo_ms = 10, wifi_ms = 9;
+
+void set_slots(unsigned neo, unsigned wifi)
+{
+    neo_ms = neo;
+    wifi_ms = wifi;
+}
 
 void radio_test(bool exclusive)
 {
@@ -221,14 +228,14 @@ static void share_radio(int64_t now)
     if (pause == asleep) return;
     if (pause) {
         ESP_ERROR_CHECK(esp_ieee802154_sleep());
-        next_switch = now + (connected ? 20000 : 29000);
+        next_switch = now + (connected ? wifi_ms : 29) * 1000;
     } else {
         esp_ieee802154_coex_config_t config = esp_ieee802154_get_coex_config();
         config.txrx = now < boost_until ? IEEE802154_HIGH :
                       connected ? IEEE802154_MIDDLE : IEEE802154_LOW;
         esp_ieee802154_set_coex_config(config);
         ESP_ERROR_CHECK(esp_ieee802154_receive());
-        next_switch = now + (connected ? 73000 : 27000);
+        next_switch = now + (connected ? neo_ms : 27) * 1000;
     }
     asleep = pause;
 }

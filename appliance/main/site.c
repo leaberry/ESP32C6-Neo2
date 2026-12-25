@@ -7,6 +7,7 @@
 #include "nvs_flash.h"
 #include "mbedtls/sha256.h"
 #include <ctype.h>
+#include <errno.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +17,37 @@
 settings_t cfg;
 SemaphoreHandle_t site_mutex;
 uint32_t last_record;
+static uint32_t live_records;
+// Missing-file lookups walk the flash volume. Track the rN names we saw
+// at boot so history can open deletion markers directly.
+static uint8_t present[4096];
+
+static void mark_present(uint32_t id, bool value)
+{
+    if (id / 8 >= sizeof(present))
+        return;
+    uint8_t mask = 1U << (id % 8);
+    if (value)
+        present[id / 8] |= mask;
+    else
+        present[id / 8] &= ~mask;
+}
+
+FILE *open_row(unsigned id)
+{
+    char path[32];
+    site_lock();
+    bool indexed = id / 8 < sizeof(present);
+    bool live = !indexed || (present[id / 8] & (1U << (id % 8)));
+    site_unlock();
+    snprintf(path, sizeof(path), "/data/%c%u", live ? 'r' : 'd', id);
+    FILE *f = fopen(path, "r");
+    if (!indexed && !f && errno == ENOENT) {
+        snprintf(path, sizeof(path), "/data/d%u", id);
+        f = fopen(path, "r");
+    }
+    return f;
+}
 int64_t enroll_until;
 uint8_t votes[16];
 long long last_seen[16];
@@ -133,7 +165,12 @@ void site_init(void)
     struct dirent *e;
     while ((e = readdir(d))) {
         unsigned id;
-        if (sscanf(e->d_name, "r%u", &id) == 1 && id > last_record)
+        if (sscanf(e->d_name, "r%u", &id) == 1) {
+            live_records++;
+            mark_present(id, true);
+        } else if (sscanf(e->d_name, "d%u", &id) != 1)
+            continue;
+        if (id > last_record)
             last_record = id;
     }
     closedir(d);
@@ -179,6 +216,8 @@ bool record(cJSON *row, int slot, const char *type, int student)
     free(json);
     if (ok) {
         last_record = id;
+        mark_present(id, true);
+        live_records++;
         if (!strcmp(type, "vote")) {
             char key[12];
             snprintf(key, sizeof(key), "v%d", slot);
@@ -206,6 +245,7 @@ cJSON *state(void)
     cJSON_AddStringToObject(out, "prompt", cfg.prompt);
     cJSON_AddNumberToObject(out, "poll", cfg.poll);
     cJSON_AddNumberToObject(out, "last", last_record);
+    cJSON_AddNumberToObject(out, "removed", last_record - live_records);
     cJSON_AddNumberToObject(out, "heap", esp_get_free_heap_size());
     cJSON_AddStringToObject(out, "status", trace);
     size_t total = 0, used = 0;
@@ -312,10 +352,20 @@ static const char *update(cJSON *cmd)
         s->level = level;
         s->goal = goal;
         s->enabled = active;
+    } else if (!strcmp(op, "delete-file")) {
+        if (id < 1 || id > MAX_FILES)
+            return "Unknown file";
+        file_t *f = &cfg.files[id - 1];
+        if (!f->title[0] || strcmp(f->title, str(cmd, "title")) || strcmp(f->text, str(cmd, "text")) ||
+            f->published != active)
+            return "File changed. Refresh before deleting.";
+        memset(f, 0, sizeof(*f));
     } else if (!strcmp(op, "file")) {
         if (id < 1 || id > MAX_FILES)
             return "Unknown file";
         file_t *f = &cfg.files[id - 1];
+        if (f->title[0] && cJSON_IsTrue(cJSON_GetObjectItem(cmd, "create")))
+            return "Slot taken. Refresh before adding a file.";
         const char *title = str(cmd, "title"), *body = str(cmd, "text");
         if (!plain(title, 16, false) || !plain(body, MAX_TEXT, true))
             return "Check the title and use 1 to 1200 printable ASCII characters";
@@ -339,11 +389,49 @@ static const char *update(cJSON *cmd)
     return NULL;
 }
 
+static const char *delete_inbox(int id)
+{
+    if (id < 1 || id > last_record)
+        return "Unknown record";
+    char path[32], marker[32];
+    snprintf(path, sizeof(path), "/data/r%d", id);
+    snprintf(marker, sizeof(marker), "/data/d%d", id);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return "Record unavailable. Refresh the inbox.";
+    // The type and slot are at the end of a record. A quoted word in user
+    // text cannot match this literal sequence because JSON escapes quotes.
+    char tail[128] = {0};
+    long length = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    long start = length > (long)sizeof(tail) - 1 ? length - (long)sizeof(tail) + 1 : 0;
+    bool ok = length > 0 && fseek(f, start, SEEK_SET) == 0 &&
+              fread(tail, 1, length - start, f) == length - start;
+    fclose(f);
+    const char suffix[] = ",\"type\":\"inbox\"}";
+    if (!ok || length - start < (long)sizeof(suffix) - 1 ||
+        strcmp(tail + (length - start) - (sizeof(suffix) - 1), suffix))
+        return "Only inbox copies can be deleted";
+
+    // Keep IDs stable for old exports. Readers prefer the original until
+    // removal succeeds, even if power fails after writing the marker.
+    f = fopen(marker, "w");
+    if (!f)
+        return "Cannot save deletion";
+    ok = fprintf(f, "{\"id\":%d,\"type\":\"deleted\"}", id) > 0;
+    if (fclose(f) || !ok || remove(path))
+        return "Could not delete the inbox copy";
+    mark_present(id, false);
+    live_records--;
+    return NULL;
+}
+
 const char *change(cJSON *cmd)
 {
     if (!cJSON_IsObject(cmd))
         return "Expected JSON";
     const char *op = str(cmd, "op");
+    if (!strcmp(op, "delete-inbox"))
+        return delete_inbox(number(cmd, "id"));
     if (!strcmp(op, "clock")) {
         struct timeval tv = {.tv_sec = number(cmd, "time")};
         if (tv.tv_sec > 1700000000)

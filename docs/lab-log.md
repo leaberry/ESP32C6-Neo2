@@ -165,3 +165,34 @@ request unanswered and verified the shelf rendered with no history request.
 The same test checked both Inbox download formats and the JSON export.
 After the update, the phone rejoined and USB checks confirmed all three
 published files and the returned copy of Hello.
+
+## Realtek Wi-Fi and deletion tests
+
+A Realtek 8821CU USB adapter joined the board through a temporary WPA2
+profile. Ethernet stayed the PC's preferred route. With a fresh TCP
+connection after 1.2 seconds of idle time, six of seven requests for the
+dashboard took over a second. The range was 63 to 1,828 ms. With Wi-Fi
+alone the four loads took 47 to 94 ms.
+
+Switching to shorter 10/9 ms windows with both radios enabled gave 46 to
+94 ms over seven loads. Three fresh Chrome sessions reported 87, 71 and
+53 ms to the first render. The tests used the PC's adapter. These numbers
+do not measure phone performance or simultaneous NEO transfers.
+
+The Wi-Fi test created and removed a disposable shelf file and an inbox
+copy from the USB sample command. Stale and duplicate deletions failed.
+After a reset, Windows showed the adapter connected but the receiver had
+only one lease. Disconnecting the adapter and joining again restored access.
+The original Files, students and three records matched a pre-test export.
+Ten more loads took 31 to 94 ms. Reading history took 125 to 157 ms with
+one deletion because opening a missing SPIFFS record scanned the volume.
+
+The final application SHA-256 is
+`c52ce22fa5557edcf338ff58d44d7480eb80641af48a1e8ae8f8cc3bb1a8c9f7`.
+The receiver builds a 4 KiB index at startup to open deletion markers
+directly. Both deletion tests passed again and the earlier marker survived.
+With two markers, eight page requests took 46 to 78 ms and eight history
+requests took 15 to 141 ms. The index avoids deliberate failed opens, but
+most history requests still took around 125 ms. These timings do not
+establish the cause of that delay. No ten-second stall occurred in the
+final run.

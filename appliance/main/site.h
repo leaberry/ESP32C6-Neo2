@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdio.h>
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -40,12 +41,14 @@ extern uint8_t votes[16];
 extern long long last_seen[16];
 
 void site_init(void);
+FILE *open_row(unsigned id);
 void portal_start(void);
 bool wifi_window(void);
 bool web_active(void);
 bool phone_connected(void);
 void radio_report(char *buf, size_t size);
 void radio_test(bool exclusive);
+void set_slots(unsigned neo, unsigned wifi);
 void usb_poll(void);
 bool save_config(void);
 bool enroll(const uint8_t *address);

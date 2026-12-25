@@ -49,7 +49,9 @@ remain on the PC. They are separate from the board's records.
 
 Look for `NeoLab-XXXX` in the phone's 2.4 GHz Wi-Fi list. The four characters
 after the dash depend on the board. The NEOs use a separate name, initially
-`NeoLab`. If the page will not open, confirm that the phone stayed connected.
+`NeoLab`. If the page stops loading after a receiver restart, disconnect
+from the access point and rejoin it. A device can still show the old
+connection even after the receiver has restarted.
 
 With the board connected by USB, run `python -m host.board check --port COM3`.
 The output includes the access point's startup status, channel, SSID visibility
@@ -78,6 +80,11 @@ the board heard the NEO. Polls and fragments indicate further progress.
 | Classroom | Start an A/B poll and open Responder on each device. Each device gets one vote. For Accelerated Reader, read Story first, then select Reading Practice quiz 1, The Red Door. This original quiz has three questions and a 50% pass mark. |
 | Receiver | View roster entries, recent radio activity and available record space. Use Refresh after a transfer. |
 
+Use **Delete** on a Files card or Inbox row and confirm the item shown.
+Deleting a shelf file frees its slot. Deleting an inbox copy removes only
+that submission. Neither action changes the original on a NEO or previous
+exports. Download any copy you want to keep first. There is no undo.
+
 In KeyWords Wireless choose **Add a student** and enter a local alias and
 PIN. Use a test student for the pre-test. The teacher upload sends every
 student on that NEO. Leave it alone if the NEO contains other people's data.
@@ -101,7 +108,9 @@ python -m host.board export --port COM3 --out local/exports/classroom.json
 python -m host.archive local/exports/classroom.json local/exports/classroom
 ```
 
-The export is a portable data copy. It does not reflash or restore a board.
+Deleted inbox entries keep just their entry number and a deletion marker.
+The extraction tool skips them. The export is a portable data copy. It does
+not reflash or restore a board.
 Use a fresh destination for each export. Keep the original bytes for special
 AlphaWord characters. The dashboard text view is intended for basic ASCII.
 The receiver numbers records in order. Opening the dashboard sets its clock.

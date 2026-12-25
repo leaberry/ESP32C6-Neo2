@@ -240,6 +240,13 @@ current votes. The records partition at 0x230000 stores numbered JSON files.
 The receiver writes each new entry to a temporary file and renames it before
 acknowledging success. An unreadable nonblank partition stops startup.
 
+The delete-file operation checks the slot, title, published flag and original
+text before clearing a shelf entry. The next new file uses the lowest empty
+slot. Delete-inbox accepts only inbox records. It writes a small dN marker
+before removing rN. The original takes precedence until removal succeeds.
+The last field stays monotonic. The removed field tells clients to refresh
+their cached history even if the last record number stayed the same.
+
 The standalone USB console accepts one ASCII command per line. STATE and
 ROW n return JSON. CHECK requests /state on the C6 itself. PAGE returns
 the HTML template without site data. POST followed by a JSON object uses the same settings
@@ -252,7 +259,7 @@ The C6 has one shared RF path. See Espressif's
 Before a phone joins, the main loop alternates roughly 27 ms of NEO
 reception with 29 ms for Wi-Fi. New clients get 1.2 seconds to obtain an
 address. With a phone connected, the receiver switches to medium priority
-for 73 ms of NEO reception followed by 20 ms for Wi-Fi. A recognized NEO
+for 10 ms of NEO reception followed by 9 ms for Wi-Fi. A recognized NEO
 packet extends listening by 220 ms for the next fragment. A new HTTP
 connection or request gives Wi-Fi up to 550 ms once the NEO burst ends.
 
@@ -264,3 +271,8 @@ NEO reception for 90 seconds. BOOST raises the NEO priority on the next
 receive window. NEO requests continuous listening. Both overrides expire
 after 90 seconds and may interrupt phone access. CHECK reports Wi-Fi totals
 without logging station addresses.
+
+For bench tests, SLOTS followed by two integers temporarily sets the NEO and
+Wi-Fi windows in milliseconds when a client is connected. Both values must
+be 4 to 100. Reboot to restore the defaults. SAMPLE writes a disposable USB
+test entry to the inbox with device number zero.

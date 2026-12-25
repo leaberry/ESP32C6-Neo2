@@ -22,6 +22,8 @@ def unpack(source: Path, dest: Path):
         writer = csv.DictWriter(out, fieldnames=fields)
         writer.writeheader()
         for i, row in enumerate(rows, 1):
+            if row["type"] == "deleted":
+                continue
             if row["type"] == "inbox":
                 base = dest / f"inbox-{i}"
                 base.with_suffix(".bin").write_bytes(row["text"].encode("latin-1"))

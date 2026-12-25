@@ -24,6 +24,11 @@ window.fetch=async(url,opts)=>{
   const change=JSON.parse(opts.body)
   changes.push(change)
   if(change.op==='clock')return new Promise(()=>{})
+  if(change.op==='delete-inbox'){
+   results[0]={id:1,type:'deleted'}
+   initial.removed=1
+  }
+  if(change.op==='delete-file')initial.files=initial.files.filter(f=>f.id!==change.id)
  }
  return {ok:true,json:async()=>url==='/history'?results:initial}
 }
@@ -68,6 +73,34 @@ async function exercise(){
  for(const n of [4,5]){choose('tab',n);await tick();equal($('main').querySelector('h1').textContent,labels[n])}
  await $('export').onclick()
  equal(JSON.parse(await downloads[2].text()),{version:1,site:initial,history:results})
+ choose('tab',1)
+ await tick()
+ choose('delete-inbox',1)
+ choose('close')
+ equal(changes.length,3)
+ choose('delete-inbox',1)
+ document.querySelector('button[type="submit"]').click()
+ await tick()
+ equal(changes.at(-1).op,'delete-inbox')
+ equal(document.querySelector('[data-go=read]'),null)
+ initial.files.push({id:2,title:'Keep',text:'Second',published:true})
+ choose('tab',0)
+ await tick()
+ choose('delete-file',1)
+ choose('close')
+ equal(initial.files.length,2)
+ choose('delete-file',1)
+ document.querySelector('button[type="submit"]').click()
+ await tick()
+ equal(changes.at(-1).op,'delete-file')
+ equal(initial.files.map(f=>f.id),[2])
+ choose('file',0)
+ $('f-title').value='New'
+ $('text').value='Body'
+ document.querySelector('button[type="submit"]').click()
+ await tick()
+ equal(changes.at(-1).id,1)
+ equal(changes.at(-1).create,true)
  document.body.textContent='DASHBOARD_OK'
 }
 exercise().catch(e=>document.body.textContent='FAILED '+e.message)
@@ -87,10 +120,11 @@ def run(browser):
         path.write_text(page, encoding="utf-8")
         p = subprocess.run([browser, "--headless", "--disable-gpu", "--disable-extensions",
                             "--no-first-run", "--disable-background-networking",
-                            f"--user-data-dir={folder}/profile", "--virtual-time-budget=3000",
+                            f"--user-data-dir={folder}/profile", "--virtual-time-budget=10000",
                             "--dump-dom", path.as_uri()], capture_output=True, timeout=45, check=True)
         if b"<body>DASHBOARD_OK</body>" not in p.stdout:
-            raise RuntimeError(p.stdout.decode(errors="replace").split("<body>")[-1][:300])
+            html = p.stdout.decode(errors="replace").split("<body>")[-1]
+            raise RuntimeError(html.split('<main id="main">')[-1][:300])
     print("Dashboard forms, tabs, file downloads and site export passed")
 
 

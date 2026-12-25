@@ -70,13 +70,6 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t event, void *da
     }
 }
 
-static FILE *open_row(unsigned id)
-{
-    char path[32];
-    snprintf(path, sizeof(path), "/data/r%u", id);
-    return fopen(path, "r");
-}
-
 static char *snapshot(uint32_t *last)
 {
     site_lock();
@@ -301,6 +294,20 @@ static void console(char *line)
     } else if (!strcmp(line, "NEO") || !strcmp(line, "BOOST")) {
         radio_test(!strcmp(line, "NEO"));
         send_usb("OK");
+    } else if (!strncmp(line, "SLOTS ", 6)) {
+        unsigned neo, wifi;
+        bool valid = sscanf(line + 6, "%u %u", &neo, &wifi) == 2 && neo >= 4 && neo <= 100 &&
+                     wifi >= 4 && wifi <= 100;
+        if (valid)
+            set_slots(neo, wifi);
+        send_usb(valid ? "OK" : "ERROR");
+    } else if (!strcmp(line, "SAMPLE")) {
+        site_lock();
+        cJSON *sample = cJSON_CreateObject();
+        cJSON_AddStringToObject(sample, "text", "NeoLab USB inbox test");
+        bool saved = record(sample, -1, "inbox", 0);
+        site_unlock();
+        send_usb(saved ? "OK" : "ERROR");
     } else if (!strcmp(line, "RADIO")) {
         char buf[256];
         radio_report(buf, sizeof(buf));

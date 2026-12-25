@@ -34,6 +34,8 @@ nav{display:grid;grid-template-columns:repeat(3,1fr);gap:0 5px;padding-bottom:8p
 td{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:4px 0;border:none;white-space:normal;overflow-wrap:anywhere}
 td:before{content:attr(data-label);color:#526b62;font-size:13px}td[data-label=""]{justify-content:flex-start;padding-top:8px}td[data-label=""]:before{display:none}
 }
+button.danger{background:#fae8e4;color:#922d21}.danger[type=submit]{background:#a63024;color:white}
+.card footer{flex-wrap:wrap}.cell-actions{display:flex;flex-wrap:wrap;gap:6px}
 </style></head><body>
 <header><div><div class="brand"><svg width="40" height="33" viewBox="0 0 42 34" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="2" y="2" width="38" height="30" rx="5"/><rect x="8" y="7" width="26" height="8" rx="1"/><path d="M8 21h4m3 0h4m3 0h4m3 0h5M12 26h18"/></svg>NeoLab <small id="site"></small></div>
 <div class="actions"><button class="line" id="refresh">Refresh</button><button class="line" id="export">Export site ↓</button></div></div>
@@ -66,7 +68,8 @@ async function api(url,cmd){
   return await res.json()
  }finally{clearTimeout(timer)}
 }
-const needsHistory=()=>[1,2,3].includes(tab)&&rows.length!==site.last
+let removed=0
+const needsHistory=()=>[1,2,3].includes(tab)&&(rows.length!==site.last||removed!==(site.removed||0))
 async function reload(){
  const id=++refreshId
  try{
@@ -77,6 +80,7 @@ async function reload(){
    const history=await api('/history')
    if(id!==refreshId)return
    rows=history
+   removed=site.removed||0
    site.last=rows.length
   }
   render()
@@ -96,9 +100,9 @@ function render(){
  const math=byType('math'),inbox=byType('inbox')
  let html=''
  if(tab===0)html=title('Writing shelf','Open a blank AlphaWord slot and press Cmd+O to choose a published file.',site.files.length<8?button('+ New file','file',0,''):'')+
- grid(site.files.map(f=>card('<div class="row"><h2>'+esc(f.title)+'</h2>'+tag(f.published?'Published':'Draft',f.published?'':'off')+'</div><div class="paper">'+esc(f.text.slice(0,180))+'</div><footer><small>'+f.text.length+' / 1200 characters</small>'+button('Edit file','file',f.id)+'</footer>')))
+ grid(site.files.map(f=>card('<div class="row"><h2>'+esc(f.title)+'</h2>'+tag(f.published?'Published':'Draft',f.published?'':'off')+'</div><div class="paper">'+esc(f.text.slice(0,180))+'</div><footer><small>'+f.text.length+' / 1200</small><div class="cell-actions">'+button('Edit file','file',f.id)+button('Delete','delete-file',f.id,'danger')+'</div></footer>')))
  if(tab===1)html=title('Inbox','Press Cmd+Send in AlphaWord to send a copy. Refresh to see new arrivals.')+
- table(['Received','Device','Text',''],inbox.map(r=>[when(r),'NEO '+r.slot,esc(r.text.slice(0,35)),button('Read','read',r.id)+' '+button('Download','download',r.id)]))
+ table(['Received','Device','Text',''],inbox.map(r=>[when(r),'NEO '+r.slot,esc(r.text.slice(0,35)),'<div class="cell-actions">'+button('Read','read',r.id)+button('Download','download',r.id)+button('Delete','delete-inbox',r.id,'danger')+'</div>']))
  if(tab===2)html=title('Students','Use aliases and disposable PINs. NEO radio traffic is unencrypted.',site.students.length<16?button('+ New student','student',0,''):'')+
  grid(site.students.map(s=>{
  const work=math.filter(r=>r.student===s.id)
@@ -114,7 +118,7 @@ function render(){
  table(['NEO','Current vote','Last request'],site.devices.map(d=>[d.slot,['Waiting','A','B'][d.vote],d.age<0?'No activity':d.age+'s ago']))
  if(tab===5)html=title('Receiver','Connected directly to this ESP32-C6 over private Wi-Fi.',button('Edit names','site'))+
  grid([card('<h2>'+esc(site.site)+'</h2><p>NEO network · '+esc(site.network)+'<br>Radio channel · 20<br>Paired devices · '+site.devices.length+' / 16</p><footer>'+button('Pair a NEO','pair')+'</footer>'),
- card('<h2>Storage</h2><p>'+fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+site.last+' records saved on flash</p><small>Export a copy regularly. Exports omit passwords, PINs and device addresses.</small>')])+
+ card('<h2>Storage</h2><p>'+fmt(site.used)+' used of '+fmt(site.capacity)+'<br>'+(site.last-(site.removed||0))+' records saved on flash</p><small>Export a copy regularly. Exports omit passwords, PINs and device addresses.</small>')])+
  (site.pairing?'<div class="summary">Pairing is open. On one NEO, search for networks and select '+esc(site.network)+'. Refresh to check enrollment.</div>':'')+
  table(['Device','Last contact'],site.devices.map(d=>['NEO '+d.slot,d.age<0?'No activity':d.age+'s ago']))+
  '<p style="margin-top:16px">Last request · '+esc(site.status||'None since startup')+'</p>'
@@ -133,16 +137,30 @@ function field(name,label,value='',attrs=''){
  return '<label for="f-'+name+'">'+label+'</label><input id="f-'+name+'" name="'+name+'" value="'+esc(value)+'" '+attrs+'>'
 }
 const check=(label,on)=>'<label><input name="enabled" type="checkbox" '+(on?'checked':'')+'> '+label+'</label>'
-function form(op,id,h,content,submit='Save'){
+function form(op,id,h,content,submit='Save',extra={}){
  const m=$('modal')
  m.innerHTML='<form><h2>'+esc(h)+'</h2>'+content+'<p id="error" role="alert"></p><div class="actions">'+button(submit?'Cancel':'Close','close')+(submit?'<button type="submit">'+submit+'</button>':'')+'</div></form>'
+ if(submit==='Delete'){
+  m.querySelector('[type=submit]').className='danger'
+  m.querySelector('[data-go=close]').autofocus=true
+ }
  m.querySelector('form').onsubmit=async e=>{
   e.preventDefault()
   const data=Object.fromEntries(new FormData(e.target))
   data.enabled=!!data.enabled
   if(op==='student'){data.goal=+data.goal;data.level=+data.level}
   e.submitter.disabled=true
-  try{await api('/change',{op,id,...data});m.close();await reload();note(op==='pair'?'Pairing is open for 45 seconds':'Saved on the receiver')}
+  try{
+   await api('/change',{op,id,...data,...extra})
+   m.close()
+   if(submit==='Delete'){
+    if(op==='delete-file')site.files=site.files.filter(f=>f.id!==id)
+    else {rows=rows.map(r=>r.id===id?{type:'deleted',id}:r);site.removed=++removed}
+    render()
+   }
+   note(submit==='Delete'?'Deleted from the receiver':op==='pair'?'Pairing is open for 45 seconds':'Saved on the receiver')
+   await reload()
+  }
   catch(err){$('error').textContent=err.message;e.submitter.disabled=false}
  }
  m.showModal()
@@ -154,10 +172,18 @@ document.addEventListener('click',e=>{
  const row=rows.find(x=>x.id===id)
  if(op==='tab'){tab=id;render();reload()}
  if(op==='close')$('modal').close()
+ if(op==='delete-file'){
+  const f=site.files.find(f=>f.id===id)
+  form(op,id,'Delete “'+f.title+'”?','<p>This removes the file from the writing shelf. Copies already on a NEO stay there. This cannot be undone.</p>','Delete',{title:f.title,text:f.text,enabled:f.published})
+ }
+ if(op==='delete-inbox'&&row?.type==='inbox'){
+  form(op,id,'Delete inbox copy #'+id+'?','<p>NEO '+row.slot+' · '+esc(when(row))+'</p><pre>'+esc(row.text.slice(0,120))+'</pre><p>The original on the NEO stays there. This cannot be undone.</p>','Delete')
+ }
  if(op==='file'){
   const f=site.files.find(f=>f.id===id)
-  form(op,id||site.files.length+1,f?'Edit file':'New file',field('title','Display name',f?.title,'required maxlength="16"')+
-   '<label for="text">AlphaWord text</label><textarea id="text" name="text" required maxlength="1200">'+esc(f?.text)+'</textarea><small>Up to 1,200 printable ASCII characters. Use straight quotes.</small>'+check('Publish on the writing shelf',f?.published??true))
+  const free=[1,2,3,4,5,6,7,8].find(n=>!site.files.some(x=>x.id===n))
+  form(op,id||free,f?'Edit file':'New file',field('title','Display name',f?.title,'required maxlength="16"')+
+   '<label for="text">AlphaWord text</label><textarea id="text" name="text" required maxlength="1200">'+esc(f?.text)+'</textarea><small>Up to 1,200 printable ASCII characters. Use straight quotes.</small>'+check('Publish on the writing shelf',f?.published??true),'Save',f?{}:{create:true})
  }
  if(op==='student'){
   const s=site.students.find(s=>s.id===id)

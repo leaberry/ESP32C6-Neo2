@@ -42,3 +42,19 @@ class TestBoard(unittest.TestCase):
             path.write_text('{"version":1,"site":{"last":1},"history":[]}')
             with self.assertRaises(ValueError):
                 unpack(path,Path(tmp) / "output")
+
+    def test_deleted_copy_is_not_extracted_or_reported(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "site.json"
+            target = Path(tmp) / "files"
+            rows = [{"id": 1, "type": "deleted"},
+                    {"id": 2, "type": "inbox", "text": "Keep"},
+                    {"id": 3, "type": "math", "correct": 4}]
+            path.write_text(json.dumps({"version": 1, "site": {"last": 3, "removed": 1, "files": []},
+                                        "history": rows}))
+            unpack(path, target)
+            self.assertFalse(list(target.glob("inbox-1.*")))
+            self.assertEqual((target / "inbox-2.bin").read_bytes(), b"Keep")
+            report = (target / "results.csv").read_text(encoding="utf-8-sig")
+            self.assertIn("math", report)
+            self.assertNotIn("deleted", report)
