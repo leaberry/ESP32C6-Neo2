@@ -1,0 +1,88 @@
+"""Package the two ESP-IDF builds and a standalone OTA application."""
+import argparse
+import hashlib
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = ("host/__init__.py", "host/board.py", "host/roster.py", "host/archive.py",
+         "tools/wifi.ps1", "README.md")
+FLASH = """NeoLab {version} for ESP32-C6 with {size} MB flash and native USB
+
+{note}
+
+Export your site and save its passwords. USB flashing replaces the application,
+bootloader and partition table. Use a blank board or the matching NeoLab layout.
+Never erase a site you want to keep.
+
+Extract this archive. In an ESP-IDF 5.5.5 terminal in this folder, run these
+commands with your board's port in place of COM3.
+
+python -m esptool --chip esp32c6 --port COM3 -b 460800 --before default_reset --after hard_reset write_flash "@flash_args"
+python -m host.board access --port COM3
+
+Join the private setup network printed by the second command and open
+http://192.168.4.1/ or run pwsh -NoProfile -STA -File ./tools/wifi.ps1 -Port COM3
+On a new site, sign in as admin with 0000. Change that password under Receiver.
+Updates keep your existing dashboard login. See README.md for site setup.
+"""
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_build(build, size):
+    files = ["bootloader/bootloader.bin", "partition_table/partition-table.bin", "neolab.bin"]
+    if size == 8:
+        files.append("ota_data_initial.bin")
+    inputs = {name: (build / name).read_bytes() for name in [*files, "flash_args"]}
+    commands = inputs["flash_args"].decode().splitlines()
+    targets = dict(line.split() for line in commands[1:] if line.strip())
+    expected = {"0x0": files[0], "0x8000": files[1], "0x10000": files[2]}
+    if size == 8:
+        expected["0xd000"] = files[3]
+    image = inputs["neolab.bin"]
+    if targets != expected or f"--flash_size {size}MB" not in commands[0]:
+        raise ValueError(f"Unexpected {size} MB flash instructions")
+    if (image[0] != 0xe9 or image[3] >> 4 != {4: 2, 8: 3}[size] or image[12:14] != b"\r\0"
+            or image[80:87] != b"neolab\0" or image[23] != 1
+            or len(image) > (0x100000 if size == 8 else 0x200000)
+            or hashlib.sha256(image[:-32]).digest() != image[-32:]):
+        raise ValueError(f"Unexpected {size} MB application")
+    version = image[48:80].split(b"\0")[0].decode()
+    if not version.startswith("nl1-") or version.endswith("-dirty"):
+        raise ValueError("Commit the firmware and run reconfigure build before packaging")
+    return version, inputs
+
+
+def package(out):
+    builds = {size: read_build(ROOT / "appliance" / folder, size)
+              for size, folder in ((8, "build"), (4, "build-usb"))}
+    if builds[4][0] != builds[8][0]:
+        raise ValueError("Reconfigure both builds from the same revision")
+    out.mkdir(parents=True, exist_ok=False)
+    for size, (version, inputs) in builds.items():
+        if size == 8:
+            (out / "neolab.bin").write_bytes(inputs["neolab.bin"])
+            note = ("For 8 MB and larger boards. Once the dual-slot layout is installed,\n"
+                    "choose Receiver > Update firmware and upload only neolab.bin.")
+        else:
+            note = "4 MB boards use USB for every update."
+        with ZipFile(out / f"neolab-esp32c6-{size}mb.zip", "x", ZIP_DEFLATED) as archive:
+            for name, data in inputs.items():
+                archive.writestr(name, data)
+            for name in SETUP:
+                archive.write(ROOT / name, name)
+            archive.writestr("FLASH.txt", FLASH.format(version=version, size=size, note=note))
+            archive.writestr("SHA256SUMS", "".join(f"{digest(data)}  {name}\n"
+                                                  for name, data in inputs.items()))
+    checks = [f"{digest(p.read_bytes())}  {p.name}\n" for p in sorted(out.iterdir())]
+    (out / "SHA256SUMS").write_text("".join(checks), encoding="ascii")
+    print("Packaged", builds[8][0], "in", out)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("output", type=Path, help="New output directory")
+    package(cli.parse_args().output)

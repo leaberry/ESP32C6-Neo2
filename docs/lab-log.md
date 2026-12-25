@@ -256,3 +256,35 @@ reported custom and SETTINGS omitted the password. The offline browser test
 covered the factory warning, mismatched confirmation, setup mode and the
 sign-in link in home mode. We kept the existing site on the board, so the
 factory scenario used simulated dashboard data.
+
+## Two flash sizes and the first wireless upgrade
+
+Firmware revision `d13d6df` built with ESP-IDF 5.5.5 for both profiles.
+
+| ESP32-C6 profile | Application bytes | Application SHA-256 |
+| --- | ---: | --- |
+| 8 MB and larger | 983152 | `3ec43963fbf277592f75b14a10ea4319d7e7635a1f9d6a4790cc72283d601704` |
+| 4 MB USB only | 970864 | `f49d972c53ee04e6966d3e60bc67358ea26449cd34c9b687731b1ee633961390` |
+
+On the original 8 MB board, the last two pages of the default NVS
+partition were blank. A USB flash installed the two-slot bootloader,
+partition table, initial OTA data and staging application. The receiver
+rejoined home Wi-Fi with three paired NEOs and its previous classroom.
+A stock NEO completed a 20-card addition test with a 1:30 goal. The
+receiver saved 20 correct in 40.75 seconds.
+
+The staging build rejected a missing upload credential, invalid image
+header and 4 MB image header. It accepted the 8 MB application over home
+Wi-Fi. The C6 restarted into ota_1, confirmed startup and reported
+`nl1-d13d6df`, build ID `3348c5d66`. All six records were present. The
+installed build rejected its own header before writing. The live HTML
+matched the embedded source after removing the site snapshot. A private
+USB export omitted the network details.
+
+All 33 tests passed with the board connected. The USB test checked three
+20-card decks per assignment for distinct problems, ranges, arithmetic
+and answer keys. The Chrome test created a ZIP with ten simultaneous
+submissions. Python verified every name, CRC and text. The simulated
+two-batch deletion kept a later arrival and a math result. No classroom
+records were deleted for this test. The 4 MB build and layout were checked
+without a physical 4 MB board. Rollback after a failed boot was not induced.
