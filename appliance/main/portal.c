@@ -16,6 +16,11 @@ static atomic_uint probes, joins, leases, disconnects, last_reason, last_join;
 static atomic_bool ap_started;
 static int64_t wifi_until;
 
+bool phone_connected(void)
+{
+    return atomic_load(&joins) > atomic_load(&disconnects);
+}
+
 bool wifi_window(void)
 {
     unsigned joined = last_join;
@@ -233,6 +238,13 @@ static void console(char *line)
     } else if (!strcmp(line, "WIFI")) {
         wifi_until = esp_timer_get_time() + 90000000;
         send_usb("Wi-Fi only for 90 seconds");
+    } else if (!strcmp(line, "NEO") || !strcmp(line, "BOOST")) {
+        radio_test(!strcmp(line, "NEO"));
+        send_usb("OK");
+    } else if (!strcmp(line, "RADIO")) {
+        char buf[256];
+        radio_report(buf, sizeof(buf));
+        send_usb(buf);
     } else if (!strcmp(line, "CHECK")) {
         wifi_sta_list_t stations = {0};
         esp_wifi_ap_get_sta_list(&stations);

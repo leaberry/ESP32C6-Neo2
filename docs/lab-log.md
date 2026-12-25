@@ -135,3 +135,17 @@ reported one connected station, one address lease and zero disconnects.
 At 85 seconds the page counter showed one visit. The owner confirmed the
 phone connection worked. The site still had both paired devices, the original
 password and both records from the first export.
+
+The phone published Hello, but device 2 struggled to join while the phone
+was connected. The first attempt failed before a file request reached the
+C6. The next build changed the listening schedule after the Wi-Fi join.
+
+Application SHA-256
+`85f69029fe47f5bf7e872a28522531e108746087d34e66d6ff0f726a3506c9d0`
+preserved all three published files. The phone rejoined and loaded the
+dashboard. Device 2 associated, requested the file list and sent Hello back.
+Inbox entry 3 matched the published text byte for byte. The C6 counted two
+searches, one association request, 11 polls, 14 fragments and 13 successful
+transmissions. It recorded no queue drops, transmit failures or Wi-Fi
+disconnects. These counters cannot measure packets missed while listening
+on the other channel.

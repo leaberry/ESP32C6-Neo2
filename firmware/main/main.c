@@ -13,6 +13,8 @@
 #ifdef NEOLAB_STANDALONE
 #include "site.h"
 #include "esp_coexist.h"
+#include <stdio.h>
+static unsigned searches, associations, polls, fragments, sent, failed, last_error;
 #endif
 
 enum { CONFIGURE = 1, STATUS = 2, RX = 3, OFFER = 4, TX = 5, PEER = 6, REPLY = 7, MAX_BODY = 125 };
@@ -130,6 +132,9 @@ static void beacon(const packet_t *p)
         return;
     }
     // 01.20 writes the high byte of the superframe first at 0x107236.
+#ifdef NEOLAB_STANDALONE
+    ++searches;
+#endif
     uint8_t prefix[] = {0, 0x80, ++bsn, pan & 255, pan >> 8, 0, 0,
                         0xcf, 0xff, 0, 0, 'S','A','T','U','R','N', 1, 0, 0, 0};
     // Radio 01.30 reads the name at offset 10 and a receiver ID at 34.
@@ -183,21 +188,46 @@ static link_t * from_peer(const packet_t *p, size_t *body)
 #ifdef NEOLAB_STANDALONE
 // Leave room for Wi-Fi to receive phone requests between NEO exchanges.
 // Once a NEO starts talking, keep listening through its burst of fragments.
-static int64_t listen_until;
+static int64_t listen_until, boost_until, exclusive_until;
+
+void radio_test(bool exclusive)
+{
+    boost_until = esp_timer_get_time() + 90000000;
+    exclusive_until = exclusive ? boost_until : 0;
+}
+
+void radio_report(char *buf, size_t size)
+{
+    int64_t now = esp_timer_get_time();
+    snprintf(buf, size, "rx %u, drops %u, searches %u, associations %u, polls %u, fragments %u, "
+             "sent %u, failed %u, last error %u, priority %u, %s",
+             (unsigned)received, (unsigned)dropped, searches, associations, polls, fragments,
+             sent, failed, last_error, (unsigned)esp_ieee802154_get_coex_config().txrx,
+             now < exclusive_until ? "continuous" : now < boost_until ? "boost" : "auto");
+}
+
 static void share_radio(int64_t now)
 {
     static bool asleep;
     static int64_t next_switch;
     if (busy || result || uxQueueMessagesWaiting(packets)) return;
-    bool wifi = wifi_window();
-    bool pause = wifi || (now >= listen_until && (now < next_switch ? asleep : !asleep));
+    bool connected = phone_connected();
+    bool pause;
+    if (wifi_window()) pause = true;
+    else if (now < listen_until || now < exclusive_until) pause = false;
+    else if (now < next_switch) return;
+    else pause = !asleep;
     if (pause == asleep) return;
     if (pause) {
         ESP_ERROR_CHECK(esp_ieee802154_sleep());
-        next_switch = now + 29000;
+        next_switch = now + (connected ? 12000 : 29000);
     } else {
+        esp_ieee802154_coex_config_t config = esp_ieee802154_get_coex_config();
+        config.txrx = now < boost_until ? IEEE802154_HIGH :
+                      connected ? IEEE802154_MIDDLE : IEEE802154_LOW;
+        esp_ieee802154_set_coex_config(config);
         ESP_ERROR_CHECK(esp_ieee802154_receive());
-        next_switch = now + 27000;
+        next_switch = now + (connected ? 73000 : 27000);
     }
     asleep = pause;
 }
@@ -253,9 +283,11 @@ static bool handle_packet(const packet_t *p)
         link = from_peer(p, &pos);
     }
     if (link && (p->bytes[0] & 7) == 1 && p->bytes[1] == 0x88 && pos == 9) {
+        ++fragments;
         receive_data(link - links, p->bytes + pos, p->size - pos);
         return true;
     }
+    if (link && (p->bytes[0] & 7) == 3 && p->bytes[pos] == 4) ++polls;
 #endif
     if (!link) {
         return false;
@@ -278,6 +310,7 @@ static bool handle_packet(const packet_t *p)
     if (cmd == 1 && p->size == pos + 2) {
         cancel_reply(link);
 #ifdef NEOLAB_STANDALONE
+        ++associations;
         reset_client(link - links);
 #endif
         ESP_ERROR_CHECK(esp_ieee802154_add_pending_addr(link->addr, false));
@@ -528,6 +561,13 @@ void app_main(void)
             }
         }
         if (result && !busy) {
+#ifdef NEOLAB_STANDALONE
+            if (result == 1) ++sent;
+            else {
+                ++failed;
+                last_error = result;
+            }
+#endif
             if (tx[1] == 0x61 && tx[6] && tx[6] <= count) {
                 link_t *link = &links[tx[6] - 1];
                 if (result == 1) {
@@ -562,7 +602,7 @@ void app_main(void)
                 continue;
             }
 #ifdef NEOLAB_STANDALONE
-            listen_until = esp_timer_get_time() + 90000;
+            listen_until = esp_timer_get_time() + 220000;
 #endif
             emit((header_t){.type = RX, .id = ++serial_id, .channel = p.channel,
                             .length = p.size, .us = p.us, .rssi = p.rssi, .lqi = p.lqi}, p.bytes);

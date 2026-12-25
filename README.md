@@ -63,6 +63,10 @@ run `python -m host.board wifi-only --port COM3`. This pauses NEO reception
 for 90 seconds. Try joining from the phone during that window and run the
 check again. The receiver resumes automatically.
 
+For a slow NEO connection, run `python -m host.board radio --port COM3`
+before and after one attempt. Rising search and association counts show that
+the board heard the NEO. Polls and fragments indicate further progress.
+
 ## Use the classroom
 
 | Dashboard | What to do |

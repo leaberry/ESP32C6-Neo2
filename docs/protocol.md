@@ -241,8 +241,17 @@ output out of captures and Git.
 
 The C6 has one shared RF path. See Espressif's
 [coexistence guide](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32c6/api-guides/coexist.html).
-After enabling coexistence, the main loop alternates roughly 27 ms of NEO
-reception with 29 ms for Wi-Fi. A recognized NEO packet extends listening
-by 90 ms for the next fragment. The C6 gives new Wi-Fi clients 1.2 seconds
-to obtain an address. The USB command WIFI pauses NEO reception for 90
-seconds for diagnosis. CHECK reports totals without logging station addresses.
+Before a phone joins, the main loop alternates roughly 27 ms of NEO
+reception with 29 ms for Wi-Fi. New clients get 1.2 seconds to obtain an
+address. With a phone connected, the receiver switches to medium priority
+for 73 ms of NEO reception followed by 12 ms for Wi-Fi. A recognized NEO
+packet extends listening by 220 ms for the next fragment.
+
+USB command RADIO reports counters since boot. Searches count beacon replies
+attempted, associations count requests, polls count data requests and
+fragments count incoming NEO data frames. A failed transmit reports the
+driver error plus two, or 255 if the driver refused to start. WIFI pauses
+NEO reception for 90 seconds. BOOST raises the NEO priority on the next
+receive window. NEO requests continuous listening. Both overrides expire
+after 90 seconds and may interrupt phone access. CHECK reports Wi-Fi totals
+without logging station addresses.
