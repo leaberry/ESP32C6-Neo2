@@ -233,7 +233,13 @@ async function exercise(){
  area.value+='!'
  area.oninput()
  equal(submit.disabled,true)
- area.value=area.value.slice(0,-1)
+ $('locate').click()
+ equal([area.selectionStart,area.selectionEnd],[102400,102401])
+ area.value='bad\u2019'
+ area.oninput()
+ $('locate').click()
+ equal([area.selectionStart,area.selectionEnd],[3,4])
+ area.value='A'+longText.slice(1)
  area.oninput()
  failPiece=true
  submit.click()
@@ -247,6 +253,12 @@ async function exercise(){
  const parts=changes.filter(c=>c.op==='file-part')
  equal(parts.map(p=>p.text).join(''),area.value)
  equal(parts.every((p,i)=>p.offset===1800*i&&p.token===changes.at(-1).token),true)
+ choose('file',3)
+ await tick()
+ $('f-title').value='Renamed'
+ $('modal').querySelector('[type=submit]').click()
+ await tick()
+ equal(changes.at(-1),{op:'file',id:3,title:'Renamed',enabled:true,revision:77,reuse:true})
  await $('export').onclick()
  equal(JSON.parse(await downloads.at(-1).text()).site.files.at(-1).text,longText)
  equal(document.querySelector('[data-go=wifi]'),null)

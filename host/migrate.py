@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from host.board import open_board, request
+from host.board import open_board, read_row, request
 
 MIB = 1 << 20
 CHIP = 8 * MIB
@@ -50,7 +50,7 @@ def snapshot(port):
         s = json.loads(request(p, "STATE"))
         rows = []
         for i in range(1, s["last"] + 1):
-            raw = request(p, f"ROW {i}").encode()
+            raw = read_row(p, s, i).encode()
             row = json.loads(raw)
             require(row and row["id"] == i, f"Missing record {i}")
             rows.append(raw)

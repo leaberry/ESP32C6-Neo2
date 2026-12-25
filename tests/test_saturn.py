@@ -2,10 +2,44 @@ from pathlib import Path
 import unittest
 
 from host.mac import decode
-from host.saturn import Assembler, fragments, Message, TIMEOUT_US
+from host.saturn import Assembler, Downlink, fragments, Message, TIMEOUT_US
 
 
 class SaturnTest(unittest.TestCase):
+    def test_short_interior_fragments(self):
+        def part(pos, length, last=False):
+            flags = 2 * (pos == 0) + last
+            h = bytearray([24, 70, flags, 0, 5]) + pos.to_bytes(3, 'little')
+            h[3] = sum(h) & 255
+            return bytes(h) + b'x' * length
+
+        # Real NEO 2 uploads pause at offsets 1058 and 2082.
+        frames = [part(i * 94, 94) for i in range(11)] + [part(1034, 24)]
+        frames += [part(1058 + i * 94, 94) for i in range(10)]
+        frames += [part(1998, 84), part(2082, 6, True)]
+        a = Assembler()
+        for frame in reversed(frames[1:]):
+            self.assertIsNone(a.add("neo", frame, 3))
+        self.assertEqual(a.add("neo", frames[0], 4), b'x' * 2088)
+        a.add("neo", frames[0], 5)
+        with self.assertRaises(ValueError):
+            a.add("neo", part(93, 4), 6)
+
+    def test_window_refill(self):
+        data = br"\{" * 102400
+        window = Downlink(data, 70, 19)
+        queue = list(window.fill())
+        self.assertEqual(list(window.ack(queue[1])), [])
+        received = bytearray()
+        while queue:
+            self.assertLessEqual(len(queue), 16)
+            head = queue.pop(0)
+            received.extend(head[8:])
+            queue.extend(window.ack(head))
+            self.assertEqual(list(window.ack(head)), [])
+        self.assertFalse(window.pending)
+        self.assertEqual(received, data)
+
     def test_beacon(self):
         raw = bytes.fromhex(Path("fixtures/neolab.hex").read_text())
         self.assertEqual(decode(raw)["name"], "NeoLab")
@@ -18,7 +52,7 @@ class SaturnTest(unittest.TestCase):
         self.assertEqual(parts[1][:8].hex(), "18010179015e0000")
 
     def test_reordering_and_duplicates(self):
-        for length in (1, 94, 95, 256, 2048, 65536):
+        for length in (1, 94, 95, 256, 2048, 65536, 204824):
             data = bytes(i % 256 for i in range(length))
             parts = list(fragments(data, 1, 45))
             a = Assembler()

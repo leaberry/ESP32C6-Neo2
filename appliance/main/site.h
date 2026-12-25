@@ -5,13 +5,13 @@
 #include <stddef.h>
 #include <stdio.h>
 #include "cJSON.h"
+#include "document.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
 #define MAX_STUDENTS 16
 #define MAX_FILES 8
 #define INLINE_TEXT 1200
-#include "document.h"
 #define MAX_REPLY 3008
 
 typedef struct {
@@ -39,6 +39,7 @@ bool reply_document(int slot, int id, int ri, uint8_t transfer);
 bool sending_document(int id);
 void expire_uploads(int64_t now);
 void expire_stage(int64_t now);
+void file_progress(int slot, bool upload, unsigned pos, unsigned total);
 
 typedef struct {
     uint32_t version;

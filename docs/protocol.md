@@ -79,7 +79,7 @@ and validates it at 0xa40a.
 | 2 | Bit 1 marks the start and bit 0 marks the end. |
 | 3 | Sum modulo 256 of the other seven header bytes |
 | 4 | Transfer number |
-| 5 to 7 | Little-endian byte offset. Nonfinal fragments carry 94 bytes. |
+| 5 to 7 | Little-endian byte offset. Most fragments carry 94 bytes. A short packet alone does not end the message. |
 
 The checksum covers the header only. Use the radio FCS for frame integrity
 and check SDTP cl against the assembled body. A valid message can fit in
@@ -108,6 +108,12 @@ The captured names and bytes describe this NEO and local server. They do not
 establish compatibility with all applet versions. For privacy the normal
 capture path omits application payloads. Inspect document data via the inbox.
 
+On a 4,800-character upload we saw 24 bytes at offset 1,034 followed by
+94 bytes at 1,058. The next short fragment carried 84 bytes at 1,998.
+Accept contiguous offsets and use the final flag to detect the end. Check
+the declared body length and the closing braces before committing the file.
+A partially received upload never becomes an inbox entry.
+
 ## Cmd+O
 
 In run rp5 the NEO requested /receivefile on service 70. The empty request
@@ -123,6 +129,11 @@ The NEO skips the list when there is only one item. In menu1 the host
 offered Journal and Story as items 1 and 2. Selecting Story produced hs
 equal to 2 in the second /receivefile. The host looks up that ID in
 the menu it built at startup and never reads a path from the radio.
+
+Large documents use a stream on the C6. The shelf keeps the plain text
+length and the escaped SDML length. The C6 sends one fragment at a time and
+advances only after an ACK. Offsets include the SDTP header and escapes,
+so even a 51,200-character file can need all three offset bytes.
 
 ## MathFacts in a Flash RP
 

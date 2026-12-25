@@ -4,6 +4,7 @@ import re
 import secrets
 
 from .inbox import Inbox
+from .saturn import MAX_TEXT
 from .mathfacts import Practice
 from .classroom import Classroom
 from .roster import device_id
@@ -20,8 +21,8 @@ def choices(title, items):
 
 def prepare_download(path):
     text = path.read_text(encoding="ascii").replace("\n", "\r")
-    if not 1 <= len(text) <= 1200 or any(c != "\r" and not c.isprintable() for c in text):
-        raise ValueError("Offer 1 to 1200 printable ASCII characters and line breaks")
+    if not 1 <= len(text) <= MAX_TEXT or any(c != "\r" and not c.isprintable() for c in text):
+        raise ValueError("Offer 1 to 102,400 printable ASCII characters and line breaks")
     for char in "\\{}":
         text = text.replace(char, "\\" + char)
     return br"{nf{bd\ " + text.encode() + b"}}"

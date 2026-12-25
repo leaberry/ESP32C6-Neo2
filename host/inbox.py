@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+from .saturn import MAX_TEXT
 
 
 def alpha_text(data):
@@ -53,7 +54,10 @@ def unpack(body):
         raise ValueError("missing document text")
     match = re.search(rb"\{nm\\ ((?:\\[{}\\]|[^{}\\])*)\}", metadata)
     name = unescape(match[1]) if match else b""
-    return name, unescape(content)
+    text = unescape(content)
+    if len(text) > MAX_TEXT:
+        raise ValueError("AlphaWord file exceeds 102,400 characters")
+    return name, text
 
 
 class Inbox:

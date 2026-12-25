@@ -55,8 +55,9 @@ by name. With one file the NEO opens it automatically. Cancel if asked to
 overwrite anything. With no files offered, the host declines open requests.
 
 Offer up to eight plain text files. Use unique names within the first 16
-characters before the extension. Each file can have up to 1,200 printable
-ASCII characters including line breaks. The host reads the files at startup.
+characters before the extension. Each file can have up to 102,400 printable
+ASCII characters including line breaks. Check the NEO's own limit first.
+AlphaWord Plus defaults to 51,200. The host reads the files at startup.
 Restart it to pick up edits. Paths are relative to the repository unless
 you give a full path.
 

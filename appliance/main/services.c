@@ -8,7 +8,7 @@
 #include <ctype.h>
 
 #define EQ(a, b) (!strcmp((a), (b)))
-#define CHUNK 94
+#define CHUNK FILE_FRAGMENT
 #define XML(x) "<SRP><ART><RES a=\"alw\" " x "/></ART></SRP>"
 #define MF(x) "<SRP><MRT><RES a=\"alw\" " x "/></MRT></SRP>"
 
@@ -570,7 +570,7 @@ static void dispatch(int slot, client_t *c)
     c->route[0] = 0;
     int code = process(slot, c, route, hs, ri, sep + 4, n);
     if (!code) {
-        diagnostics(slot, route, 1200);
+        // reply_document has already queued the first packet.
         return;
     }
     diagnostics(slot, *c->route ? c->route : route, code);
@@ -611,8 +611,11 @@ static void upload_part(int slot, client_t *c, const uint8_t *bytes, size_t n, b
         c->crc = esp_crc32_le(c->crc, bytes, n);
         c->error = accept_document(&c->upload, bytes, n);
     }
-    if (!final)
+    if (!final) {
+        if (c->upload.expected && c->upload.expected <= MAX_DOCUMENT_WIRE)
+            file_progress(slot, true, c->upload.pos, c->upload.expected);
         return;
+    }
     int code = c->error;
     if (!code && c->upload.pos != c->upload.expected)
         code = 400;
@@ -681,15 +684,17 @@ void receive_data(int slot, const uint8_t *data, size_t n)
     for (int i = 0; i < 8; i++)
         if (i != 3)
             sum += data[i];
-    if (sum != data[3])
-        return;
     unsigned pos = data[5] | data[6] << 8 | data[7] << 16;
     size_t bytes = n - 8;
-    if (pos % CHUNK || pos + bytes > (data[1] == 70 ? MAX_DOCUMENT_WIRE : 16384) || ((pos == 0) != !!(data[2] & 2)) ||
-        (!(data[2] & 1) && bytes != CHUNK))
+    client_t *c = &clients[slot];
+    // AlphaWord sends short interior fragments at its buffer boundaries.
+    // Check contiguity below instead of rounding offsets to a frame number.
+    if (sum != data[3] ||
+        (data[1] != 70 && (pos % CHUNK || (!(data[2] & 1) && bytes != CHUNK))) ||
+        pos + bytes > (data[1] == 70 ? MAX_DOCUMENT_WIRE : 16384) ||
+        ((pos == 0) != !!(data[2] & 2)))
         return;
     int64_t now = esp_timer_get_time();
-    client_t *c = &clients[slot];
     if (!pos) {
         drop_request(slot);
         c->transfer = data[4];

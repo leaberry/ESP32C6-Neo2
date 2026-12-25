@@ -60,7 +60,9 @@ class ServiceTest(unittest.TestCase):
             prepare_menu([path, path])
         body = self.call(70, "/receivefile", hs="1").body
         self.assertEqual(body, b"{nf{bd\\ abc\r\\{test\\}}}")
-        path.write_bytes(b"x" * 1201)
+        path.write_bytes(b"{" * 102400)
+        self.assertEqual(len(prepare_download(path)), 204810)
+        path.write_bytes(b"x" * 102401)
         with self.assertRaises(ValueError):
             prepare_download(path)
 

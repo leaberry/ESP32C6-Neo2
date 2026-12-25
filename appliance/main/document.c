@@ -7,7 +7,7 @@ bool start_download(download_t *d, FILE *file, unsigned length, unsigned escaped
 {
     if (!file || !length || length > MAX_TEXT || escaped < length || escaped > 2 * length)
         return false;
-    *d = (download_t){.file = file, .length = length, .escaped = escaped};
+    *d = (download_t){.file = file, .length = length};
     const char open[] = "{nf{bd\\ ";
     d->header = snprintf(d->prefix, sizeof(d->prefix),
                          "SDTP/1.0 1200\r\nri:%d\r\ncl:%u\r\n\r\n%s", ri,

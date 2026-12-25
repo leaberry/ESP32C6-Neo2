@@ -1,9 +1,11 @@
 """Unsecured Saturn transfer observed on the NEO 2 radio 1.3."""
 from dataclasses import dataclass, field
+from bisect import bisect_left
 import re
 
 BLOCK = 94
-MAX_BYTES = 65536
+MAX_TEXT = 102400
+MAX_BYTES = MAX_TEXT * 2 + 1100
 TIMEOUT_US = 15_000_000
 
 
@@ -17,10 +19,32 @@ def fragments(data, service, transfer):
         yield bytes(header) + data[pos:pos + BLOCK]
 
 
+class Downlink:
+    """Use successful TX reports to refill the USB bridge's 32 packet queue."""
+    def __init__(self, reply, service, transfer):
+        self.parts = fragments(reply, service, transfer)
+        self.pending = []
+
+    def fill(self):
+        while len(self.pending) < 16:
+            part = next(self.parts, None)
+            if part is None:
+                break
+            self.pending.append(part)
+            yield part
+
+    def ack(self, packet):
+        if self.pending and packet == self.pending[0]:
+            self.pending.pop(0)
+            yield from self.fill()
+
+
 @dataclass
 class Transfer:
     updated: int
     parts: dict = field(default_factory=dict)
+    offsets: list = field(default_factory=list)
+    received: int = 0
     end: int | None = None
 
 
@@ -37,26 +61,34 @@ class Assembler:
         pos = int.from_bytes(packet[5:8], "little")
         part = packet[8:]
         limit = pos + len(part)
-        if (pos % BLOCK or limit > MAX_BYTES or bool(flags & 2) != (pos == 0)
-                or (not flags & 1 and len(part) != BLOCK)):
+        # AlphaWord flushes short fragments inside large documents.
+        if (limit > MAX_BYTES or bool(flags & 2) != (pos == 0)
+                or (service != 70 and (pos % BLOCK or (not flags & 1 and len(part) != BLOCK)))):
             raise ValueError("invalid fragment boundary")
         self.active = {k: v for k, v in self.active.items() if now - v.updated < TIMEOUT_US}
         key = source, service, transfer
         if key not in self.active and len(self.active) >= 8:
             raise ValueError("too many unfinished messages")
         state = self.active.setdefault(key, Transfer(now))
-        if ((pos in state.parts and state.parts[pos] != (flags, part)) or
-                (state.end is not None and (limit > state.end or flags & 1 and limit != state.end)) or
-                (flags & 1 and any(index > pos for index in state.parts))):
+        if pos in state.parts and state.parts[pos] == (flags, part):
+            return None
+        order = state.offsets
+        i = bisect_left(order, pos)
+        if (len(order) >= 4096 or
+                (i and order[i-1] + len(state.parts[order[i-1]][1]) > pos) or
+                (i < len(order) and (limit > order[i] or flags & 1)) or
+                (state.end is not None and limit > state.end)):
             del self.active[key]
             raise ValueError("conflicting fragments")
         state.parts[pos] = (flags, part)
+        order.insert(i, pos)
+        state.received += len(part)
         state.updated = now
         if flags & 1:
             state.end = limit
-        if state.end and (state.end + BLOCK - 1) // BLOCK == len(state.parts):
+        if state.end and state.received == state.end:
             del self.active[key]
-            return b"".join(state.parts[i][1] for i in sorted(state.parts))
+            return b"".join(state.parts[i][1] for i in order)
         return None
 
 

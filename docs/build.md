@@ -11,7 +11,7 @@ Run commands from the repository root in an activated ESP-IDF terminal.
 | Install a ZIP or use USB commands | Python 3.11, esptool 4.x and pyserial 3.5. The ESP-IDF 5.5.5 Python environment includes them. |
 | Compile | Git, [ESP-IDF 5.5.5](https://github.com/espressif/esp-idf/releases/tag/v5.5.5) with the ESP32-C6 tools, CMake, Ninja and the IDF Python environment. Use the IDF installer or its install and export scripts. |
 | Store records | ESP-IDF Component Manager fetches [joltwallet/littlefs 1.20.4](https://components.espressif.com/components/joltwallet/littlefs/versions/1.20.4) on the first build. Keep it enabled. The version and digest are in `appliance/dependencies.lock`. |
-| Run offline tests | Python 3.11 or newer with the standard library. The dashboard test also needs Chrome or Chromium. |
+| Run offline tests | Python 3.11 or newer with the standard library. The dashboard test needs Chrome or Chromium. The firmware document tests use a native C11 compiler named `cc` (available on the Linux CI runner). |
 | Optional | PowerShell 7 for the Windows setup dialog and wrappers. The [SPIFFS conversion](receiver.md#littlefs-migration) also uses mklittlefs 4.0.2. |
 | Research only | See [reference versions](evidence.md) for the original research tools and the optional PC host character map. None of the proprietary software is needed to run NeoLab. |
 
@@ -73,7 +73,9 @@ assignments, passwords, Wi-Fi setup, reading practice editing, ZIP contents,
 bulk deletion and exports. Unit tests cover radio frames, duplicate transfers,
 16 simulated devices, lessons and grading, archive integrity and migrations.
 
-The [NeoTools map test](evidence.md) skips when the reference checkout is
+The C tests run the actual file encoder and decoder against 102,400-character
+inputs, including a document that doubles in size on the radio. They skip
+when `cc` is absent. The [NeoTools map test](evidence.md) skips when the reference checkout is
 absent. Two hardware tests skip unless NEOLAB_TEST_PORT names an attached
 receiver. In PowerShell, set `$env:NEOLAB_TEST_PORT = 'COM3'` and rerun
 the unit tests to read storage details and preview all eight decks. These

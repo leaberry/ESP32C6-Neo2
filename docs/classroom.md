@@ -4,12 +4,38 @@
 
 | Dashboard | What to do |
 | --- | --- |
-| Files | Write or edit up to eight short texts. Publish the ones students can open. Each title allows 16 printable ASCII characters and each text allows 1,200. Use an empty AlphaWord slot and press Cmd+O. A single published text opens immediately. |
+| Files | Write, import or edit up to eight documents. Use a title of up to 16 printable ASCII characters. Publish the ones students can open with Cmd+O. A single published text opens immediately. |
 | Inbox | Press Cmd+Send in AlphaWord, then refresh. Save one text, its original bytes, or download all visible texts in one ZIP. |
 | Students | Assign addition, subtraction, multiplication or division in either range, 0–7 or 6–12. On the NEO, sign in to MathFacts in a Flash RP, select the current level and choose Practice or Test. |
 | Progress | Filter by student to see MathFacts scores and answer times, reading scores and KeyWords typing reports. Earlier four-card scores keep their original denominator. |
 | Classroom | Create reading practices for Accelerated Reader or start an A/B poll for Responder. Each device gets one vote per poll. |
 | Receiver | Name a NEO, inspect storage and radio activity, check firmware, and view Wi-Fi details including the active IP and MAC. Refresh for current signal strength and recent average, low and high readings in dBm. |
+
+## Work with longer documents
+
+Choose **Files → New file**. Paste your text or choose **Import .txt**. The
+editor counts words and characters as you type. Line breaks count as one
+character each. Use printable ASCII with straight quotes. If the editor finds
+an unsupported character, it shows the first one and its position. **Download
+.txt** saves a local copy of your current draft, including unsaved changes.
+
+NeoLab accepts up to 102,400 characters per shelf document. The NEO's own
+limit also applies. AlphaWord Plus defaults to 51,200 characters per file.
+NEO Manager can raise that setting to 102,400 if the device has room. See
+the [NEO 2 manual](https://uk.renaissance.com/wp-content/uploads/2013/08/NEO2-User-Manual.pdf#page=49).
+
+Use an empty AlphaWord slot for **Cmd+O**. Allow a few minutes for a long
+transfer and keep the NEO near the receiver. Wait for **Cmd+Send** to finish
+before checking the inbox. Keep the original on your NEO until you've checked
+the returned copy. Choose **Original bytes** if you need the raw NEO encoding.
+
+**Save** writes a new copy before replacing the old one. Leave space for both
+copies on the receiver. If saving fails, keep the editor open, download your
+draft and retry. Site exports include complete documents. Use the matching
+USB export tools with this firmware. Export before downgrading because older
+firmware can't read long documents.
+
+## MathFacts
 
 Each new MathFacts session has 20 cards and a 90-second scoring limit.
 The range applies to the addition pair or multiplication factors. Inverse
@@ -17,6 +43,8 @@ cards use the same facts, so a 6–12 division card might ask for 72 ÷ 9.
 Division always has a whole-number answer and a nonzero divisor.
 The NEO controls the exercise screen. The receiver uses the answer times
 the applet reports and gives no credit for answers after 90 seconds.
+
+## Inbox and file names
 
 Use **Receiver → Rename** to assign a nickname to each NEO. Filenames
 include the device name, UTC time and record number, for example

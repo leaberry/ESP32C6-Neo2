@@ -3,12 +3,59 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import zlib
 
-from host.board import export
+from host.board import export, read_row
 from host.archive import unpack
 
 
 class TestBoard(unittest.TestCase):
+    def test_retry_incomplete_usb_record(self):
+        row = '{"text":"First#Second","id":1,"type":"inbox"}'
+
+        class Port:
+            count = 0
+
+            def write(self, data):
+                assert data == b"ROWX 1\n"
+                self.count += 1
+
+            def read_until(self, end, limit):
+                data = row if self.count == 2 else row.replace("First", "")
+                return data.encode() + b"#%08x\n" % zlib.crc32(row.encode())
+
+        port = Port()
+        self.assertEqual(read_row(port, {"row_crc": True}, 1), row)
+        self.assertEqual(port.count, 2)
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            read_row(port, {"row_crc": True}, 1)
+
+    def test_long_document_export(self):
+        text = "abc{}\\ \r" * 12800
+
+        class Port:
+            def write(self, data):
+                self.query = data.decode().strip()
+
+            def read_until(self, end, limit):
+                if self.query == "STATE":
+                    doc = dict(id=4, revision=83, length=len(text), preview=text[:180])
+                    return json.dumps(dict(files=[doc], last=1)).encode() + end
+                if self.query == "ROW 1":
+                    row = json.dumps(dict(type="inbox", slot=1, id=1, text=text)).encode()
+                    return (row + end)[:limit]
+                op, doc, rev, start = self.query.split()
+                if (op, doc, rev) != ("BOOK", "4", "83"):
+                    raise ValueError("Wrong version")
+                return text[int(start):int(start)+1536].encode() + b"." + end
+
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "export.json"
+            export(Port(), path)
+            unpack(path, Path(tmp) / "restored")
+            self.assertEqual((Path(tmp) / "restored/inbox-1.bin").read_bytes(), text.encode())
+            self.assertEqual((Path(tmp) / "restored/shelf-4.txt").read_text(), text.replace("\r", "\n"))
+
     @unittest.skipUnless(os.getenv("NEOLAB_TEST_PORT"), "Optional standalone C6 check")
     def test_firmware_capacity(self):
         from host.board import open_board, request

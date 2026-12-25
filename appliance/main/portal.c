@@ -5,6 +5,7 @@
 #include "esp_http_server.h"
 #include "esp_wifi.h"
 #include "esp_mac.h"
+#include "esp_crc.h"
 #include "esp_timer.h"
 #include "driver/usb_serial_jtag.h"
 #include "lwip/sockets.h"
@@ -123,6 +124,7 @@ static char *snapshot(uint32_t *last)
     cJSON_AddNumberToObject(s, "load_ms", load_ms);
     cJSON_AddStringToObject(s, "wifi_mode", network_label());
     cJSON_AddBoolToObject(s, "default_admin", admin_default());
+    cJSON_AddBoolToObject(s, "row_crc", true);
     site_unlock();
     firmware_info(s);
     network_info(s);
@@ -529,13 +531,21 @@ static void console(char *line)
         block[n] = 0;
         send_usb(block);
         send_usb(".");
-    } else if (!strncmp(line, "ROW ", 4)) {
-        FILE *f = open_row(strtoul(line + 4, NULL, 10));
+    } else if (!strncmp(line, "ROW ", 4) || !strncmp(line, "ROWX ", 5)) {
+        bool checked = line[3] == 'X';
+        FILE *f = open_row(strtoul(line + (checked ? 5 : 4), NULL, 10));
         if (f) {
             char b[513];
             size_t n;
+            uint32_t crc = 0;
             while ((n = fread(b, 1, 512, f))) {
+                if (checked)
+                    crc = esp_crc32_le(crc, (const uint8_t *)b, n);
                 b[n] = 0;
+                send_usb(b);
+            }
+            if (checked && !ferror(f)) {
+                snprintf(b, sizeof(b), "#%08lx", (unsigned long)crc);
                 send_usb(b);
             }
             fclose(f);

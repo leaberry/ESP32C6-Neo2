@@ -298,6 +298,7 @@ static bool queue_document(link_t *link)
     int n = next_fragment(link->download, link->transfer, packet.bytes);
     if (n <= 0)
         return false;
+    file_progress(link - links, false, link->download->pos, link->download->total);
     packet.size = n;
     return xQueueSend(link->downlink, &packet, 0) == pdTRUE;
 }

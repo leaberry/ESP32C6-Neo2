@@ -457,6 +457,13 @@ void diagnostics(int slot, const char *route, int status)
     last_seen[slot] = esp_timer_get_time() / 1000000;
 }
 
+void file_progress(int slot, bool upload, unsigned pos, unsigned total)
+{
+    snprintf(trace, sizeof(trace), "NEO %d %s %u%%", slot + 1,
+             upload ? "sending to inbox" : "opening file", pos * 100 / total);
+    last_seen[slot] = esp_timer_get_time() / 1000000;
+}
+
 cJSON *state(void)
 {
     cJSON *out = cJSON_CreateObject();
@@ -632,6 +639,8 @@ static const char *edit_file(cJSON *cmd, bool deleting)
     const char *title = str(cmd, "title"), *text = str(cmd, "text");
     int token = number(cmd, "token");
     bool staged = !deleting && token > 0;
+    bool reuse = !deleting && !staged && old.revision &&
+                 cJSON_IsTrue(cJSON_GetObjectItem(cmd, "reuse"));
     const char *err = NULL;
     file_t next = {0};
     if (sending_document(id))
@@ -643,7 +652,7 @@ static const char *edit_file(cJSON *cmd, bool deleting)
         if (!f->title[0] || strcmp(f->title, title) || f->published != enabled ||
             (!old.revision && strcmp(f->text, text)))
             err = "File changed. Refresh before deleting.";
-    } else if (!plain(title, 16, false) || (!staged && !plain(text, INLINE_TEXT, true))) {
+    } else if (!plain(title, 16, false) || (!staged && !reuse && !plain(text, INLINE_TEXT, true))) {
         err = "Check the title and use printable ASCII characters.";
     } else {
         for (int i = 0; i < MAX_FILES; i++)
@@ -651,7 +660,9 @@ static const char *edit_file(cJSON *cmd, bool deleting)
                 err = "Title in use";
         strcpy(next.title, title);
         next.published = enabled;
-        if (staged) {
+        if (reuse) {
+            memcpy(next.text, f->text, sizeof(next.text));
+        } else if (staged) {
             if (!stage.out || token != stage.token || id != stage.id ||
                 stage.info.length != stage.total)
                 return "Incomplete file. Save the document again.";
@@ -687,7 +698,7 @@ static const char *edit_file(cJSON *cmd, bool deleting)
         return "Could not save the document settings.";
     }
     *f = next;
-    if (old.revision)
+    if (old.revision && !reuse)
         discard_version(id, old.revision);
     return NULL;
 }

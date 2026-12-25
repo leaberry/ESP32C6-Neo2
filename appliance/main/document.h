@@ -10,7 +10,7 @@
 
 typedef struct {
     FILE *file;
-    unsigned length, escaped, sent, pos, total;
+    unsigned length, sent, pos, total;
     char prefix[96];
     unsigned header;
     int pending;

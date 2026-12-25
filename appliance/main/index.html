@@ -410,9 +410,14 @@ function form(op,id,h,content,submit='Save',extra={}){
    if(op==='file'){
     const controls=[...m.querySelectorAll('input,button,textarea')]
     controls.forEach(c=>c.disabled=true)
+    const cancel=m.oncancel
     m.oncancel=e=>e.preventDefault()
-    try{await storeText({op,id,...data,...extra},e.submitter)}
-    finally{controls.forEach(c=>c.disabled=false);m.oncancel=null;e.submitter.textContent='Save'}
+    try{
+     if(extra.revision&&$('text').value===$('text').original)
+      await api('/change',{op,id,title:data.title,enabled:data.enabled,...extra,reuse:true})
+     else await storeText({op,id,...data,...extra},e.submitter)
+    }
+    finally{controls.forEach(c=>c.disabled=false);m.oncancel=cancel;e.submitter.textContent='Save'}
    }else await api('/change',op==='admin'?{op,current:data.current,password:data.password,confirm:data.confirm}:{op,id,...data,...extra})
    m.close()
    if(op==='admin'){
@@ -515,11 +520,27 @@ async function editFile(id){
   '<button type="button" class="line" id="save-copy">Download .txt</button></div>'+
   '<label for="text">AlphaWord text</label><textarea id="text" name="text" required placeholder="Write here or import a plain text file."></textarea>'+
   '<div class="row"><small id="word-count"></small><small id="char-count"></small></div>'+
-  '<p id="size-help"></p><p id="text-issue" role="status"></p>'+
+  '<p id="size-help"></p><div class="row"><p id="text-issue" role="status"></p><button hidden type="button" class="light" id="locate">Show me</button></div>'+
   check('Publish on the writing shelf',f?.published??true),'Save',f?(f.revision?{revision:f.revision}:{}):{create:true})
  const area=$('text'),title=$('f-title'),picker=$('pick-text')
  area.value=value
  const original=area.value
+ area.original=original
+ const dirty=()=>area.value!==original||title.value!==(f?.title??'')||m.querySelector('[name=enabled]').checked!==(f?.published??true)
+ const beforeLeave=e=>{if(m.open&&dirty()){e.preventDefault();e.returnValue=true}}
+ window.addEventListener('beforeunload',beforeLeave)
+ m.oncancel=e=>{if(dirty()&&!confirm('Discard unsaved changes?'))e.preventDefault()}
+ const cancel=m.querySelector('[data-go=close]')
+ cancel.onclick=e=>{e.stopPropagation();if(!dirty()||confirm('Discard unsaved changes?'))m.close()}
+ m.addEventListener('close',()=>{
+  window.removeEventListener('beforeunload',beforeLeave)
+  m.oncancel=null
+ },{once:true})
+ $('locate').onclick=()=>{
+  const i=area.value.length>longLimit?longLimit:area.value.search(/[^\x20-\x7e\n\r]/)
+  area.focus()
+  area.setSelectionRange(i,area.value.length>longLimit?area.value.length:i+1)
+ }
  function count(){
   const text=area.value,issue=textProblem(text)
   const n=(text.match(/\S+/g)||[]).length
@@ -528,6 +549,7 @@ async function editFile(id){
   $('size-help').textContent=text.length>51200?'This exceeds the usual 51,200-character limit. Check the NEO’s file size setting before opening it.':'Use printable ASCII and straight quotes. Each line break counts as one character.'
   $('size-help').className=text.length>51200?'warn':''
   $('text-issue').textContent=issue
+  $('locate').hidden=!issue
   m.querySelector('[type=submit]').disabled=!!issue
  }
  area.oninput=count

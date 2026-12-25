@@ -23,6 +23,7 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
     peers = validate(peer) if peer else []
     clients = {i: Services(p, folder, download, poll) for i, p in enumerate(peers, 1)}
     assemblers = {i: saturn.Assembler() for i in clients}
+    replies = {}
     mid = secrets.randbelow(0xffffffff) + 1
     passive = Record(CONFIGURE, mid, channel, rssi, 0, 0, struct.pack("<H", dwell))
     request = Record(OFFER, mid, channel, rssi, 0, int.from_bytes(name.encode(), "little"),
@@ -99,6 +100,7 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                     if fields.get("command") == "association_request" and src in peers:
                         slot = peers.index(src) + 1
                         assemblers[slot] = saturn.Assembler()
+                        replies.pop(slot, None)
                         clients[slot].reset()
                         meta["slot"] = slot
                     if fields["frame"] == "data" and rec.kind == RX:
@@ -131,14 +133,19 @@ def listen(port, channel, dwell, rssi, seconds, root, action, name=None, pan=Non
                                 log(**meta, rejected=type(error).__name__)
                                 reply = msg.response(code=503)
                             if reply:
-                                if len(reply) > 32 * saturn.BLOCK:
-                                    raise ValueError("downlink capacity exceeded")
-                                for part in saturn.fragments(reply, service, transfer):
+                                replies[slot] = saturn.Downlink(reply, service, transfer)
+                                for part in replies[slot].fill():
                                     port.write(Record(REPLY, mid, channel, 0, slot, 0, part).encode())
                         except ValueError as error:
                             log(**meta, rejected=type(error).__name__)
                         continue
                     if fields["frame"] == "data":
+                        slot = int(fields.get("dst", "0"), 16)
+                        if rec.kind == TX and rec.lqi == 1 and slot in replies:
+                            for part in replies[slot].ack(bytes.fromhex(fields["body"])):
+                                port.write(Record(REPLY, mid, channel, 0, slot, 0, part).encode())
+                            if not replies[slot].pending:
+                                del replies[slot]
                         log(**meta, size=len(rec.payload), prefix=fields["body"][:16])
                         continue
                     if rec.kind == RX or rec.lqi == 1:

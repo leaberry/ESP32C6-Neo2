@@ -3,13 +3,31 @@ import argparse
 import json
 from pathlib import Path
 import time
+import zlib
 
 from .roster import validate
 
 
+def read_line(port, limit):
+    # Pyserial's read_until reads one byte at a time. Fast native USB
+    # transfers can overrun the Windows serial buffer before it catches up.
+    if not hasattr(port, "in_waiting"):
+        return port.read_until(b"\n", limit)
+    line = bytearray()
+    until = time.monotonic() + max(1, port.timeout)
+    while len(line) < limit and time.monotonic() < until:
+        part = port.read(min(limit - len(line), max(1, port.in_waiting)))
+        if not part:
+            break
+        line.extend(part)
+        if b"\n" in part:
+            break
+    return bytes(line)
+
+
 def request(port, command):
     port.write((command + "\n").encode("ascii"))
-    line = port.read_until(b"\n", 620000)
+    line = read_line(port, 620000)
     if not line.endswith(b"\n"):
         raise TimeoutError("No complete response from standalone NeoLab")
     return line.decode().rstrip("\r\n")
@@ -26,7 +44,7 @@ def open_board(device):
         for _ in range(12):
             port.reset_input_buffer()
             port.write(b"\nSTATE\n")
-            data = port.read_until(b"\n", 100000)
+            data = read_line(port, 100000)
             if data.startswith(b'{"site":') and data.endswith(b"\n"):
                 port.timeout = 8
                 return port
@@ -35,6 +53,20 @@ def open_board(device):
     except BaseException:
         port.close()
         raise
+
+
+def read_row(port, state, index):
+    if not state.get("row_crc"):
+        return request(port, f"ROW {index}")
+    for _ in range(3):
+        try:
+            row, sep, check = request(port, f"ROWX {index}").rpartition("#")
+        except (UnicodeDecodeError, TimeoutError):
+            port.reset_input_buffer()
+            continue
+        if sep and check == f"{zlib.crc32(row.encode()):08x}":
+            return row
+    raise ValueError(f"USB checksum failed for record {index}. Retry the export.")
 
 
 def load_documents(port, state):
@@ -60,7 +92,7 @@ def export(port, path):
         json.dump(state, out)
         out.write(',"history":[')
         for index in range(1, state["last"]+1):
-            row = json.loads(request(port, f"ROW {index}"))
+            row = json.loads(read_row(port, state, index))
             if not row or row["id"] != index:
                 raise ValueError(f"Missing entry {index}")
             if index > 1:
